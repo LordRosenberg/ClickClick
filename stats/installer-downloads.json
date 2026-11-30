@@ -82,7 +82,7 @@
     },
     "798681805": {
       "name": "ClickClick-0.3.3-windows-x86_64.exe",
-      "downloads": 1
+      "downloads": 2
     }
   },
   "schema": 1,
@@ -301,8 +301,8 @@
     },
     {
       "date": "2026-11-30",
-      "downloads": 50
+      "downloads": 51
     }
   ],
-  "sampled_at": "2026-11-30T02:01:52Z"
+  "sampled_at": "2026-11-30T11:54:39Z"
 }
