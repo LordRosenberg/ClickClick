@@ -52,7 +52,7 @@ class TraceWriter:
         "planner_decision", "reviewer_decision",
         "executor_tick", "loop_tick",
         "agent_tool_started", "agent_tool_finished", "agent_tool_failed",
-        "agent_llm_round_finished",
+        "agent_llm_round_started", "agent_llm_round_finished",
         "agent_input_safety_degraded",
         "agent_tool_call_recovery",
         "harness_event",

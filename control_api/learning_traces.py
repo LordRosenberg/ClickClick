@@ -79,6 +79,7 @@ def task_learning_traces(task_id, source, data_sources, skills_root, *, session_
                 located = data_sources.locate(history["task_id"])
                 related.append({"namespace": history.get("namespace"), "task_id": history["task_id"], "available": located is not None,
                     "status": located[0].status.value if located else None,
+                    "created_at": located[0].created_at if located else None,
                     "data_source": located[1].label if located else None})
             sessions.append({**latest, "entries": entries, "histories": related,
                 "cost": cost_summary(latest.get("cost")), "catalog_ref": catalog_ref,

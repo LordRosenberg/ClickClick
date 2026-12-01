@@ -18,6 +18,61 @@ def auth(app):
     return {"Authorization": "Bearer " + local_token(app.state.settings)}
 
 
+@pytest.mark.parametrize("source", ["option", "dialog", "header"])
+async def test_pause_preserves_pending_question_until_resumed(app, source):
+    starts = []
+
+    async def run(task_id):
+        starts.append(task_id)
+
+    app.state.orchestrator.run_task = run
+    db = app.state.db
+    broker = app.state.human_input
+    task = db.create_task("Search in the browser", device_serial="fixture")
+    broker.configure(task.id, HitlConfig(enabled=True))
+    request = {"questions": [{"id": "login_next", "question": "How should we proceed?", "options": [
+        {"id": "login", "label": "I will sign in"},
+        {"id": "pause", "label": "先暂停"},
+    ]}]}
+    item = begin(broker, task.id, request)
+    headers = auth(app)
+    task_path = f"/api/tasks/{task.id}"
+    reply_path = f"/api/hitl/tasks/{task.id}/reply"
+    reply = {"interaction_id": item["interaction_id"], "owner_version": item["owner_version"],
+             "response_id": "pause", "outcome": "pause_task"}
+    if source == "option":
+        reply.update(outcome="answered", answers=[
+            {"question_id": "login_next", "option_id": "pause", "text": "先暂停"},
+        ])
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8080") as client:
+        if source == "header":
+            paused = await client.post(f"{task_path}/pause")
+        else:
+            paused = await client.post(reply_path, headers=headers, json=reply)
+            retry = await client.post(reply_path, headers=headers, json=reply)
+            assert retry.json() == {"accepted": False, "status": "paused"}
+        assert paused.json()["status"] == "paused"
+        snapshot = (await client.get(f"{task_path}/workbench")).json()
+        assert snapshot["status"] == "paused" and snapshot["can_resume"]
+        assert broker.public(task.id) is None and not broker.reconcile(task.id)
+        assert starts == []
+
+        resumed = await client.post(f"{task_path}/resume")
+        assert resumed.json()["status"] == "waiting_for_input"
+        assert starts == []
+        active = broker.public(task.id)
+        assert active["interaction_id"] == item["interaction_id"]
+        assert active["owner_version"] == item["owner_version"] + 1
+        answer = {**reply, "outcome": "answered", "response_id": "continue", "answers": [
+            {"question_id": "login_next", "option_id": "login", "text": "I will sign in"},
+        ]}
+        assert (await client.post(reply_path, headers=headers, json=answer)).status_code == 409
+        answer["owner_version"] = active["owner_version"]
+        assert (await client.post(reply_path, headers=headers, json=answer)).json()["accepted"]
+        await asyncio.sleep(0)
+        assert starts == [task.id]
+
+
 async def test_answer_authentication_and_single_resume(app):
     starts = []
     async def run(task_id):

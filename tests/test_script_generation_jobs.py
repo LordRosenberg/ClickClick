@@ -63,6 +63,38 @@ def _draft(destination: Path, *, wrapped: bool = False) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("historical", [False, True])
+async def test_unverified_recording_is_saved_without_automatic_device_replay(runtime, monkeypatch, historical):
+    db, artifacts, settings = runtime
+    task = _new_task(db)
+
+    class Verification:
+        async def verify(self, *args):
+            pytest.fail("draft generation must not replay")
+
+    async def author(task, *, destination, budget, **kwargs):
+        assert budget.max_actions == 0
+        _draft(destination)
+        return {"status": "candidate", "defer_verification": not historical}
+
+    monkeypatch.setattr(generation, "_author", author)
+    jobs = generation.ScriptGenerationJobs(db, artifacts, settings, verification=Verification())
+    assert jobs.request(task.id)
+    db.update_task(task.id, status=TaskStatus.SUCCEEDED)
+    try:
+        if historical:
+            jobs._write(task.id, "blocked", reason="source_requires_unreplayed_user_interaction")
+            assert jobs.regenerate_draft(task.id)
+            assert jobs.regenerate_draft(task.id)
+        else:
+            assert jobs.enqueue(task.id)
+        record = await _finish(jobs, task.id)
+        assert record["status"] == "draft" and record["draft_only"] and record["replay_required"]
+    finally:
+        await jobs.close()
+
+
+@pytest.mark.asyncio
 async def test_intent_requires_success_and_no_historical_backfill(runtime, monkeypatch):
     db, artifacts, settings = runtime
     jobs = generation.ScriptGenerationJobs(db, artifacts, settings)

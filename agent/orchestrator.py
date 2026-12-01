@@ -339,21 +339,6 @@ class Orchestrator:
                     state,
                     "device_environment_reconciliation_failed:initialization_failed",
                 )
-        date_reader = getattr(driver, "current_device_date", None)
-        if callable(date_reader) and (not state.current_device_date or state.revisable.checkpoint_version or state.recovery):
-            try:
-                state.current_device_date = str(await date_reader())
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 -- optional model context
-                self.traces.write(
-                    task_id,
-                    kind="system",
-                    level=LogLevel.WARN,
-                    message=f"device date unavailable: {type(exc).__name__}: {exc}",
-                )
-            else:
-                self.db.update_task(task_id, state=state)
         token = _current_driver.set(driver)
         planner = self.planner_factory()
         reviewer = self.reviewer_factory()
@@ -368,7 +353,7 @@ class Orchestrator:
             if driver is not None:
                 role.driver = driver
 
-        warm_task: asyncio.Task[Any] | None = None
+        device_date_task: asyncio.Task[str | None] | None = None
         app_build_reads = None
         if getattr(self.settings, "skill_version_audit_enabled", False) and callable(getattr(driver, "read_app_build", None)):
             from agent.skills.policy import preferences
@@ -380,6 +365,13 @@ class Orchestrator:
         try:
             if self.is_pause_requested(task_id):
                 raise TaskPauseRequested
+            date_reader = getattr(driver, "current_device_date", None)
+            if callable(date_reader) and (
+                not state.current_device_date or state.revisable.checkpoint_version or state.recovery
+            ):
+                device_date_task = asyncio.create_task(
+                    self._read_task_device_date(task_id, date_reader), name=f"device-date-{task_id}",
+                )
             session_starter = getattr(driver, "begin_task_session", None)
             if callable(session_starter) and not state.recovery:
                 session = await session_starter(task_id)
@@ -400,12 +392,6 @@ class Orchestrator:
                     kind="system",
                     message=f"task screen-bright lease: {session_status or 'active'}",
                 )
-            warmer = getattr(driver, "warm_observation_provider", None)
-            warm_task = (
-                asyncio.create_task(warmer(), name=f"provider-warm-{task_id}")
-                if callable(warmer)
-                else None
-            )
             if (cancelled := self._soft_cancel_if_requested(task_id, state)) is not None:
                 return cancelled
             return await self._run_loop(
@@ -414,7 +400,7 @@ class Orchestrator:
                 planner,
                 reviewer,
                 executor,
-                provider_warm_task=warm_task,
+                device_date_task=device_date_task,
                 max_device_actions=max_device_actions,
                 max_action_attempts=max_action_attempts,
                 app_build_reads=app_build_reads,
@@ -433,10 +419,9 @@ class Orchestrator:
                     durable.store.check(durable.owner,allow_stopped=True)
                 except StaleOwner:
                     cleanup_allowed = False
-            if warm_task is not None:
-                if not warm_task.done():
-                    warm_task.cancel()
-                await asyncio.gather(warm_task, return_exceptions=True)
+            if device_date_task is not None and not device_date_task.done():
+                device_date_task.cancel()
+                await asyncio.gather(device_date_task, return_exceptions=True)
             session_ender = getattr(driver, "end_task_session", None)
             if callable(session_ender) and cleanup_allowed:
                 release_task = asyncio.create_task(
@@ -562,6 +547,21 @@ class Orchestrator:
 
         return record
 
+
+    async def _read_task_device_date(
+        self, task_id: str, read_date: Callable[[], Awaitable[str]],
+    ) -> str | None:
+        try:
+            # The first role can use the device's date, but capture need not wait for it.
+            return str(await asyncio.wait_for(read_date(), timeout=3.0))
+        except Exception as exc:  # noqa: BLE001 -- optional model context
+            self.traces.write(
+                task_id,
+                kind="system",
+                level=LogLevel.WARN,
+                message=f"device date unavailable: {type(exc).__name__}: {exc}",
+            )
+            return None
 
     async def _wake_and_unlock(self) -> None:
         driver = _current_driver.get() or self.driver

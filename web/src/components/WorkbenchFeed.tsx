@@ -1,88 +1,300 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, Check, ChevronRight, CircleHelp, LoaderCircle, Minus, Pause, Play, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowDown, Check, ChevronDown, CircleAlert, LoaderCircle, MessageCircle, Minus, Pause, Play, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { TaskAdjustment, WorkbenchTask } from "@/api/client";
+import { HarnessInputTree } from "@/components/HarnessInputTree";
+import { WorkbenchRoleMessage } from "@/components/WorkbenchRoleMessage";
+import { getArtifactText, getWorkbenchToolDetails, type TaskAdjustment, type WorkbenchTask } from "@/api/client";
+import { conversationArtifactQueryKey, visibleArtifactPayload } from "@/lib/agentCalls";
 import { t } from "@/lib/locale";
 import { taskStatusLabel } from "@/lib/taskLifecycle";
-import type { FeedRow, ThinkingRow, ToolRow } from "@/lib/workbenchFeed";
+import { workbenchExchanges, workbenchRoles, workbenchStepHeadline, workbenchStepToolRows, workbenchSummaryTool, workbenchToolFields,
+  type FeedRow, type ThinkingRow, type ToolRow, type WorkbenchStep, type WorkbenchTool } from "@/lib/workbenchFeed";
+import { formatMs } from "@/lib/utils";
 
-const toolLabels: Record<string, string> = {
-  submit_planner_decision: "提交规划", submit_reviewer_decision: "提交审查",
-  submit_executor_step: "提交执行步骤", ask_user: "请求用户回复",
-  observe_screen: "查看设备画面", get_current_frame: "读取当前画面",
-  retrieve_task_memory: "查找任务记录",
-  tap: "点击", tap_xy: "点击", double_tap: "双击", launch: "打开应用", type: "输入文本",
+const actionLabels: Record<string, string> = {
+  launch: "打开应用", tap: "点击", tap_xy: "点击", double_tap: "双击", type: "输入文本",
   replace_text: "替换文本", scroll: "滚动", swipe: "滑动", drag: "拖动", long_press: "长按",
   key: "按键", back: "返回", home: "回到主屏幕", sleep: "等待",
 };
-const roleLabels: Record<string, string> = { planner: "规划", reviewer: "审查", executor: "执行" };
+export const workbenchActionLabel = (name: string) => t(actionLabels[name] ?? "执行动作");
+const toolTypes = new Map([
+  ["save_summary", "摘要"], ["submit_executor_step", "动作"], ["observe_screen", "观察屏幕"],
+  ["submit_planner_decision", "规划"], ["submit_steering_decision", "调整计划"], ["submit_reviewer_decision", "审查"],
+  ["search_installed_apps", "查找应用"], ["ask_user", "向你提问"], ["load_skill", "加载技能"],
+  ["read_history", "读取历史"], ["write_note", "记录笔记"], ["read_official_skill", "读取官方技能"],
+  ["research_environment", "研究环境"],
+]);
 
-function Thinking({ row, active }: { row: ThinkingRow; active: boolean }) {
-  const [expanded, setExpanded] = useState<boolean>();
-  useEffect(() => setExpanded(undefined), [active]);
-  const open = expanded ?? active;
-  const role = roleLabels[row.role];
-  const progress = row.text || (row.toolCount
-    ? t("正在准备 {value0} 个工具调用", { value0: row.toolCount })
-    : active ? t("正在等待模型输出") : null);
-  return <div className="wb-thinking">
-    <button type="button" className="wb-thinking-title" aria-expanded={open} onClick={() => setExpanded(!open)}>
-      {active ? <LoaderCircle size={15} className="motion-safe:animate-spin text-neon" /> :
-        <ChevronRight size={15} className={open ? "rotate-90" : ""} />}
-      <span>{active ? "Thinking…" : "Thinking"}</span>
-      {role && <span className="text-text-mute">· {t(role)}</span>}
-    </button>
-    {open && <div className="wb-thinking-progress">
-      {progress || t(row.phase === "finished" ? "模型调用已完成" : "调用未完成")}
-      {active && row.text && <span className="wb-caret" aria-hidden />}
-    </div>}
-  </div>;
+export function toolTypeLabel(tool: WorkbenchTool, fallbackDecision?: string) {
+  if (tool.name === "submit_executor_step") {
+    const decision = tool.decision ?? fallbackDecision;
+    if (decision === "review" || decision === "request_review") return t("请求审查");
+    if (decision === "replan" || decision === "request_replan") return t("请求重新规划");
+  }
+  return t(toolTypes.get(tool.name) ?? "工具调用");
 }
 
-function Tool({ row, active }: { row: ToolRow; active: boolean }) {
-  const pending = row.status === "running";
-  const Icon = pending ? (active ? LoaderCircle : Minus) : row.status === "succeeded" ? Check : X;
-  const status = pending ? t(active ? "执行中" : "调用未完成") : t(row.status === "succeeded" ? "成功" : "失败");
-  return <div className="wb-tool">
-    {row.name && <div className="wb-tool-line">
-      <Icon size={15} className={pending && active ? "motion-safe:animate-spin text-cyan" :
-        row.status === "failed" ? "text-err" : row.status === "succeeded" ? "text-neon" : "text-text-mute"} aria-hidden />
-      <span className="min-w-0 break-all" title={row.name}>
-        {toolLabels[row.name] ? t(toolLabels[row.name]) : row.name}
-      </span>
-      <span className="shrink-0 text-text-mute">{status}{!!row.duration && ` · ${(row.duration / 1000).toFixed(1)}s`}</span>
-    </div>}
-    {row.text && <p className="wb-tool-text">{row.text}</p>}
-  </div>;
+export function workbenchToolHeadline(tool: WorkbenchTool) {
+  return tool.appSearch
+    ? t("查找「{value0}」· {value1} 个候选应用", { value0: tool.appSearch.query, value1: tool.appSearch.count })
+    : tool.summary || t(toolTypes.get(tool.name) ?? tool.name);
 }
 
-function UserMessage({ children, adjustment, paused }: { children: ReactNode; adjustment?: TaskAdjustment; paused: boolean }) {
-  const receipt = adjustment && ({
-    accepted: paused ? "已收到，继续后处理" : "已收到",
-    applied: "已应用", cancelled: "未应用", follow_up: "已创建后续任务",
-  })[adjustment.status];
-  return <div className="wb-user">
-    <span className="text-xs font-medium text-text-mute">{t("你")}</span>
-    <div className="wb-bubble">{children}</div>
-    {receipt && <div className={adjustment?.status === "applied" ? "wb-receipt text-neon" : "wb-receipt"}>
-      {t(receipt)}
-      {adjustment?.followup_task_id && <Link className="ml-2 text-cyan" to={`/workbench/${encodeURIComponent(adjustment.followup_task_id)}`}>
-        {t("打开后续任务")}
-      </Link>}
-    </div>}
-  </div>;
+export function workbenchConversationSummary(step: WorkbenchStep) {
+  if (step.kind === "question") return { title: step.question.questions?.[0]?.prompt, tool: workbenchSummaryTool(step, "") };
+  const { call, plan } = step;
+  const decision = plan?.decision ?? call.planner?.decision?.decision;
+  const goal = call.planner?.plan?.current_stage?.goal || call.planner?.next_subgoal ||
+    (decision === "execute" ? plan?.text : undefined);
+  const hasGoal = call.role === "planner" && Boolean(goal) && (!decision || decision === "execute");
+  const headline = hasGoal ? goal ?? "" : decision === "complete" ? t("确认任务结果") :
+    decision === "inconclusive" ? t("任务未完成") :
+    decision === "review" ? t("请求审查") :
+    workbenchStepHeadline(call) || step.action?.text || "";
+  const tool = workbenchSummaryTool(step, headline);
+  const title = headline || tool?.summary || (call.executor?.decision === "request_review" ? t("请求审查") :
+    call.executor?.decision === "request_replan" ? t("请求重新规划") : undefined);
+  return { title, tool, goal: hasGoal ? goal : undefined };
 }
 
 const outcomes: Record<string, string> = {
-  answered: "你已提交回答", confirmed: "你已确认操作", declined: "你已拒绝操作",
-  unable_to_answer: "你标记了无法回答", cancel_task: "你请求取消任务",
+  answered: "已提交回答", confirmed: "已确认操作", declined: "已拒绝操作",
+  unable_to_answer: "无法回答", cancel_task: "请求取消任务", pause_task: "请求暂停任务",
 };
 const lifecycleLabels: Record<string, string> = {
   operator_pause_requested: "已请求暂停", task_paused: "任务已暂停", operator_resume_requested: "已请求恢复",
 };
 
-export function WorkbenchFeed({ task, rows, connection, question }: {
-  task: WorkbenchTask; rows: Map<string, FeedRow>; connection: string; question?: ReactNode;
+type Message = Exclude<FeedRow, ToolRow>
+  | { kind: "adjustment"; id: string; ts: number; adjustment: TaskAdjustment }
+  | { kind: "step"; id: string; ts: number; step: WorkbenchStep };
+
+function UserMessage({ children, adjustment, paused = false }: { children: ReactNode; adjustment?: TaskAdjustment; paused?: boolean }) {
+  const receipt = adjustment && ({
+    accepted: paused ? "已收到，继续后处理" : "已收到",
+    applied: "已应用", cancelled: "未应用", follow_up: "已创建后续任务",
+  })[adjustment.status];
+  return <WorkbenchRoleMessage role={t("你")} roleId="user" side="right" avatar={<UserRound size={16} />}>
+    <div className="wb-bubble">{children}</div>
+    {receipt && <div className="wb-receipt">
+      {t(receipt)}
+      {adjustment?.followup_task_id && <Link className="ml-2 text-cyan" to={`/workbench/${encodeURIComponent(adjustment.followup_task_id)}`}>
+        {t("打开后续任务")}
+      </Link>}
+    </div>}
+  </WorkbenchRoleMessage>;
+}
+
+function ModelArtifact({ taskId, reference, view }: { taskId: string; reference: string; view: "request" | "response" }) {
+  const artifact = useQuery({
+    queryKey: conversationArtifactQueryKey(taskId, reference),
+    queryFn: () => getArtifactText(reference, taskId),
+    staleTime: Infinity,
+  });
+  const request = view === "request";
+  const content = artifact.data == null ? undefined : visibleArtifactPayload(artifact.data, view);
+  // The corresponding tool cards already show the model's tool calls and their results.
+  const response = content != null && typeof content === "object" && "tool_calls" in content
+    ? ("content" in content ? content.content : undefined) : content;
+  return <div className="wb-model-artifact">
+    {artifact.isPending && <p role="status">{t(request ? "正在加载模型输入" : "正在加载模型响应")}</p>}
+    {artifact.isError && <p role="alert">{t(request ? "无法加载模型输入" : "无法加载模型响应")}</p>}
+    {artifact.isSuccess && <HarnessInputTree value={request ? content : response ?? t("未记录模型文本")}
+      label={t(request ? "模型输入" : "模型响应")} />}
+  </div>;
+}
+
+const savedArtifact = (reference?: string | null) => reference && !reference.startsWith("sha256:") ? reference : undefined;
+
+function ToolCallDetails({ taskId, tool, showStatus }: { taskId: string; tool: WorkbenchTool; showStatus: boolean }) {
+  const details = useQuery({
+    queryKey: ["workbench-tool", taskId, tool.invocationId, tool.callId, tool.status],
+    queryFn: ({ signal }) => getWorkbenchToolDetails(taskId, tool.invocationId, tool.callId, signal),
+    staleTime: Infinity,
+  });
+  const fields = details.data && workbenchToolFields(details.data);
+  return <div className="wb-tool-details">
+    <div className="wb-tool-details-name"><code>{tool.name}</code>{showStatus && <ToolStatus tool={tool} />}</div>
+    {details.isPending && <p role="status">{t("正在加载工具记录")}</p>}
+    {details.isError && <p role="alert">{t("无法加载工具记录")}</p>}
+    {!details.isPending && !fields?.length && tool.feedback && <p>{tool.feedback}</p>}
+    {fields && fields.length > 0 && <HarnessInputTree value={fields} />}
+  </div>;
+}
+
+function ToolStatus({ tool }: { tool: WorkbenchTool }) {
+  const running = tool.status === "started" || tool.status === "running";
+  const failed = !running && tool.status !== "succeeded" && tool.status !== "recorded";
+  const status = running ? "执行中" : failed ? "失败" : tool.status === "succeeded" ? "成功" : "已记录";
+  return <span className="wb-tool-status" data-failed={failed}>{t(status)}</span>;
+}
+
+function Plan({ reason, roadmap }: { reason?: string; roadmap: string[] }) {
+  if (!reason && !roadmap.length) return null;
+  return <article className="wb-plan">
+    {reason && <div className="wb-plan-note">
+      <h3>{t("规划理由")}</h3>
+      <p>{reason}</p>
+    </div>}
+    {roadmap.length > 0 && <div className="wb-plan-note">
+      <h3>{t("后续计划")}</h3>
+      <ul>{roadmap.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    </div>}
+  </article>;
+}
+
+function Question({ row, promptInSummary }: {
+  row: Extract<WorkbenchStep, { kind: "question" }>["question"]; promptInSummary: boolean;
+}) {
+  const questions = row.questions ?? [];
+  const [first] = questions;
+  if (promptInSummary && questions.length === 1 && (!first.reason || first.reason === first.prompt) && !first.options.length)
+    return null;
+  return <article className="wb-question">
+    {questions.map(({ prompt, reason, options }, index) => <div className="wb-question-body" key={index}>
+      {(!promptInSummary || index > 0) && <p className="wb-question-prompt">{prompt}</p>}
+      {reason && reason !== prompt && <p className="wb-question-reason">{reason}</p>}
+      {options.length > 0 && <ul>{options.map((option, i) => <li key={i}>{option}</li>)}</ul>}
+    </div>)}
+  </article>;
+}
+
+function Progress({ row, active }: { row: ThinkingRow; active: boolean }) {
+  if (active) return <div className="wb-model-pending" role="status">
+    <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden />
+    <span>{row.text || t("正在等待模型输出")}</span>
+  </div>;
+  return <details className="wb-disclosure wb-progress">
+    <summary><ChevronDown size={14} aria-hidden />{t("模型进展")}</summary>
+    <p>{row.text}</p>
+  </details>;
+}
+
+type Exchange = ReturnType<typeof workbenchExchanges>[number];
+
+function StepDetails({ taskId, exchanges, rows, tool, detail, showToolStatus = false }: {
+  taskId: string; exchanges: Exchange[]; rows: Map<string, FeedRow>;
+  tool?: WorkbenchTool; detail?: ReactNode; showToolStatus?: boolean;
+}) {
+  const panels = exchanges.map(({ key, round, tools }) => {
+    const call = tool && tools.includes(tool) ? tool : undefined;
+    if (tools.length && !call) return null;
+    const row = round && rows.get(`round:${round.round_id}`);
+    const request = savedArtifact(round?.request_ref);
+    const response = round?.response_content_count !== 0 && savedArtifact(round?.response_ref);
+    const progress = !response && row?.kind === "thinking" && row.phase === "finished" && row.text ? row : undefined;
+    if (!request && !response && !progress && !call) return null;
+    return <div className="wb-model-exchange" data-round={round?.order} key={key}>
+      {(response || progress || call) && <section className="wb-exchange-output">
+        <h3>{t("输出")}</h3>
+        {response && <ModelArtifact taskId={taskId} reference={response} view="response" />}
+        {progress && <Progress row={progress} active={false} />}
+        {call && <div className="wb-tool-output">
+          {detail}
+          <ToolCallDetails taskId={taskId} tool={call} showStatus={showToolStatus} />
+        </div>}
+      </section>}
+      {request && <section className="wb-exchange-input">
+        <h3>{t("输入")}</h3>
+        <ModelArtifact taskId={taskId} reference={request} view="request" />
+      </section>}
+    </div>;
+  });
+  if (!detail && !panels.some(Boolean)) return null;
+  return <div className="wb-inline-step" data-selected-step>
+    {!tool && detail}
+    {panels}
+  </div>;
+}
+
+function ToolCallRow({ taskId, tool, exchange, rows, role, substep, substepKey, selected, onClose }: {
+  taskId: string; tool: WorkbenchTool; exchange: Exchange; rows: Map<string, FeedRow>; role: string;
+  substep?: string; substepKey?: string; selected: boolean; onClose: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const details = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (selected && details.current) details.current.open = true;
+  }, [selected]);
+  return <WorkbenchRoleMessage role={role} caption={`${role} · ${toolTypeLabel(tool)}`}>
+    <details className="wb-tool-call" ref={details} onToggle={event => {
+      const expanded = event.currentTarget.open;
+      setOpen(expanded);
+      if (selected && !expanded) onClose();
+    }}>
+      <summary className="wb-feed-step" data-tool-name={tool.name} data-substep-key={substepKey} title={tool.name}>
+        {substep && <span className="wb-step-number">{substep}</span>}
+        <span className="wb-row-title">{workbenchToolHeadline(tool)}</span>
+        <ToolStatus tool={tool} />
+        <ChevronDown className="wb-action-arrow" size={15} aria-hidden />
+      </summary>
+      {open && <StepDetails taskId={taskId} exchanges={[exchange]} rows={rows} tool={tool} />}
+    </details>
+  </WorkbenchRoleMessage>;
+}
+
+function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, onCloseSubstep, rows, activeRoundId, detail, preview }: {
+  taskId: string; row: WorkbenchStep; title?: string; tool?: WorkbenchTool; selected: boolean;
+  selectedToolKey?: string; onCloseSubstep: () => void; rows: Map<string, FeedRow>; activeRoundId?: string;
+  onStep: (key: string, button: HTMLButtonElement) => void; detail?: ReactNode; preview?: ReactNode;
+}) {
+  const executor = row.kind === "role" ? row.call.executor : undefined;
+  const action = row.kind === "role" ? row.action : undefined;
+  const result = executor?.dispatched_action || executor?.action ? executor.action_result : undefined;
+  const role = row.role ? workbenchRoles[row.role] : "ClickClick";
+  const effect = result?.receipt?.effect_outcome;
+  const uncertain = effect === "unknown" || effect === "timeout";
+  const statusKey = result?.success === false || effect === "failed" || effect === "suppressed" ? "failed"
+    : result?.success === true ? "succeeded" : action?.status ?? "recorded";
+  const StatusIcon = statusKey === "failed" || uncertain ? CircleAlert : statusKey === "succeeded" ? Check : Minus;
+  const status = t(uncertain ? "结果待确认" : { succeeded: "成功", failed: "失败", running: "执行中", recorded: "已记录" }[statusKey]);
+  const hasReceipt = Boolean(result || action?.name);
+  const type = tool ? toolTypeLabel(tool, executor?.decision) : row.kind === "question" ? t("向你提问") : undefined;
+  const exchanges = workbenchExchanges(row.rounds, row.tools);
+  const toolRows = workbenchStepToolRows(row, exchanges);
+  const summarySelected = selected && (selectedToolKey == null || toolRows.some(item => item.call === tool && item.key === selectedToolKey));
+  const caption = type ? `${role} · ${type}` : role;
+  const active = activeRoundId && row.rounds.some(round => `round:${round.round_id}` === activeRoundId)
+    ? rows.get(activeRoundId) : undefined;
+  const summaryRow = (key: string, substep?: string) => <WorkbenchRoleMessage key={key} role={role} caption={caption}>
+    <button type="button" className="wb-feed-step" aria-expanded={summarySelected} data-step-key={row.key} data-tool-name={tool?.name}
+      data-substep-key={substep ? key : undefined}
+      aria-label={`${t("第 {value0} 步", { value0: substep ?? row.number })} · ${caption} · ${title || tool?.name || t("未记录模型文本")}`}
+      onClick={event => onStep(row.key, event.currentTarget)}>
+      <span className="wb-step-number" aria-hidden="true">{substep ?? row.number}</span>
+      {row.kind === "question" && <MessageCircle size={14} aria-hidden />}
+      {title || !tool ? <span className="wb-row-title" title={title}>{title || t("未记录模型文本")}</span> : <code>{tool.name}</code>}
+      {hasReceipt && <span data-status={uncertain ? "uncertain" : statusKey} className="wb-row-status">
+        <StatusIcon size={14} aria-hidden /><span>{t("设备回执")} · {status}</span>
+        {action?.duration != null && <span className="wb-row-duration">{formatMs(action.duration)}</span>}
+      </span>}
+      {tool && !hasReceipt && <ToolStatus tool={tool} />}
+      <ChevronDown className="wb-action-arrow" size={15} aria-hidden />
+    </button>
+    {preview}
+    {summarySelected && <StepDetails taskId={taskId} exchanges={exchanges} rows={rows} tool={tool} detail={detail} showToolStatus={hasReceipt} />}
+  </WorkbenchRoleMessage>;
+  return <div className="wb-step-item">
+    <div className="wb-step-calls">
+      {!tool && summaryRow(row.key)}
+      {toolRows.map(({ call, exchange, key, substep }) => {
+        if (call === tool) return summaryRow(key, substep);
+        return <ToolCallRow key={key} taskId={taskId} tool={call} exchange={exchange} rows={rows}
+          role={role} substep={substep} substepKey={substep ? key : undefined}
+          selected={selected && selectedToolKey === key} onClose={onCloseSubstep} />;
+      })}
+    </div>
+    {active?.kind === "thinking" && active.phase !== "finished" && <Progress row={active} active />}
+  </div>;
+}
+
+export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, onStep, onCloseSubstep, selectedStep, selectedToolKey, jumpRequest, stepDetail }: {
+  task: WorkbenchTask; steps: WorkbenchStep[]; rows: Map<string, FeedRow>; connection: string;
+  renderQuestion?: (fallback?: ReactNode) => ReactNode;
+  onStep: (key: string) => void;
+  onCloseSubstep: () => void;
+  selectedStep: string | null; selectedToolKey?: string; jumpRequest: object | null; stepDetail?: ReactNode;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -92,57 +304,143 @@ export function WorkbenchFeed({ task, rows, connection, question }: {
     const element = content.current;
     if (!element) return;
     const resize = new ResizeObserver(() => {
-      if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+      if (follow.current && scroll.current?.clientHeight) scroll.current.scrollTop = scroll.current.scrollHeight;
     });
     resize.observe(element);
     return () => resize.disconnect();
   }, []);
 
-  const messages = [...rows.values(), ...task.adjustments.map(adjustment =>
-    ({ kind: "adjustment" as const, id: `instruction:${adjustment.revision}`, ts: adjustment.created_at, adjustment }))
-  ].sort((a, b) => a.ts - b.ts);
-  const latestThinking = messages.filter(row => row.kind === "thinking").at(-1);
+  const replay = new Map(rows);
+  for (const reply of task.human_replies ?? []) {
+    const id = `human:${reply.interaction_id}`;
+    replay.set(id, { kind: "human", id, ts: reply.ts, outcome: reply.outcome, answers: reply.answers });
+  }
+  const eventTime = (row: FeedRow | Extract<Message, { kind: "adjustment" }>) =>
+    row.kind === "tool" ? row.decidedAt ?? row.ts : row.ts;
+  const ordered = [...replay.values(), ...task.adjustments.map(adjustment =>
+    ({ kind: "adjustment" as const, id: `instruction:${adjustment.revision}`, ts: adjustment.created_at, adjustment }))]
+    .sort((a, b) => eventTime(a) - eventTime(b));
   const live = task.status === "running" || task.status === "pausing";
+  const last = ordered.at(-1);
+  const activeRoundId = live && last?.kind === "thinking" ? last.id : undefined;
+  const latestQuestion = renderQuestion ? [...steps].reverse().find(step =>
+    step.kind === "question" && step.question.status === "running") : undefined;
+  const chosenStep = steps.find(step => step.key === selectedStep);
+  const selectedRegion = useRef<HTMLDivElement>(null);
+  const previousStep = useRef<{ key: string; toolKey?: string }>();
+  const handledJump = useRef<{ request: object; anchor: HTMLElement }>();
+  const clickedStep = useRef<{ button: HTMLButtonElement; top: number }>();
+  const toggleStep = (step: string, button: HTMLButtonElement) => {
+    follow.current = false;
+    clickedStep.current = { button, top: button.getBoundingClientRect().top };
+    onStep(step);
+  };
+  useLayoutEffect(() => {
+    const previous = previousStep.current;
+    previousStep.current = selectedStep == null ? undefined : { key: selectedStep, toolKey: selectedToolKey };
+    const pane = scroll.current;
+    if (!pane) return;
+    const clicked = clickedStep.current;
+    clickedStep.current = undefined;
+    // Closing a previous detail above the clicked row can move that row up.
+    if (clicked?.button.isConnected) {
+      pane.scrollTop += clicked.button.getBoundingClientRect().top - clicked.top;
+    }
+    if (selectedStep == null) {
+      if (previous) {
+        const selector = previous.toolKey ? `[data-substep-key="${CSS.escape(previous.toolKey)}"]` : `[data-step-key="${CSS.escape(previous.key)}"]`;
+        pane.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!jumpRequest) return;
+    const exchange = selectedRegion.current;
+    const anchor = exchange?.querySelector<HTMLElement>(selectedToolKey
+      ? `[data-substep-key="${CSS.escape(selectedToolKey)}"]` : "[data-step-key]");
+    if (!anchor || (handledJump.current?.request === jumpRequest && handledJump.current.anchor === anchor)) return;
+    handledJump.current = { request: jumpRequest, anchor };
+    follow.current = false;
+    const anchorTop = anchor.getBoundingClientRect().top;
+    const exchangeTop = (selectedToolKey ? anchor.closest(".wb-step-message") : exchange)?.getBoundingClientRect().top ?? anchorTop;
+    const top = anchorTop - exchangeTop < pane.clientHeight * 0.4 ? exchangeTop : anchorTop;
+    pane.scrollTop += top - pane.getBoundingClientRect().top - 12;
+    anchor.focus({ preventScroll: true });
+  }, [selectedStep, selectedToolKey, chosenStep, jumpRequest]);
+
+  const messages: Message[] = steps.map(step => ({ kind: "step", id: step.key, ts: step.ts, step }));
+  const displayedRounds = new Set(steps.flatMap(step => step.rounds.map(round => `round:${round.round_id}`)));
+  for (const row of ordered) {
+    if (row.kind === "action" || row.kind === "tool") continue;
+    if (row.kind === "thinking" && (displayedRounds.has(row.id) ||
+      (!row.text && !(row.id === activeRoundId && row.phase !== "finished")))) continue;
+    if (row.kind === "lifecycle" && !lifecycleLabels[row.event]) continue;
+    messages.push(row);
+  }
+  messages.sort((a, b) => a.ts - b.ts);
   return <>
-    <header className="wb-flow-header">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 className="text-sm font-semibold">{t("执行流")}</h2>
-        {connection === "retrying" && <span className="text-xs text-amber">{t("正在重连执行流")}</span>}
-      </div>
-      {task.current_subgoal && <p className="mt-1 truncate text-xs text-text-mute" title={task.current_subgoal}>
-        <span className="mr-2">{t("当前目标")}</span>{task.current_subgoal}
-      </p>}
-    </header>
+    {connection === "retrying" && live && <div className="wb-flow-notice" role="status">{t("正在重连执行流")}</div>}
     <div className="wb-scroll" ref={scroll} tabIndex={0} aria-label={t("任务对话")} onScroll={event => {
       const el = event.currentTarget;
       const bottom = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
-      follow.current = bottom;
+      if (selectedStep == null) follow.current = bottom;
       setAtEnd(bottom);
     }}>
       <div className="wb-feed" ref={content}>
-        <UserMessage paused={false}>{task.instruction}</UserMessage>
+        <UserMessage>{task.instruction}</UserMessage>
         {!messages.length && task.status === "queued" && <p className="wb-tool-text">{t("等待任务开始")}</p>}
+        {!messages.length && task.status === "running" && <p className="wb-tool-text" role="status">{t("任务已派发，正在等待首条执行记录")}</p>}
         {messages.map(row => {
-          if (row.kind === "adjustment") return <UserMessage key={row.id} adjustment={row.adjustment}
-            paused={task.status === "paused" || task.status === "pausing"}>{row.adjustment.instruction}</UserMessage>;
-          if (row.kind === "thinking") return <Thinking key={row.id} row={row}
-            active={live && row.id === latestThinking?.id && row.phase !== "finished"} />;
-          if (row.kind === "human") return <div key={row.id} className="wb-user text-xs text-text-mute">{t(outcomes[row.outcome] || "已收到用户回复")}</div>;
-          if (row.kind === "lifecycle") {
-            const label = lifecycleLabels[row.event];
-            if (!label) return null;
-            const Icon = row.event === "operator_resume_requested" ? Play : Pause;
-            return <div key={row.id} className="wb-tool-line text-xs text-text-mute"><Icon size={14} aria-hidden />{t(label)}</div>;
+          switch (row.kind) {
+            case "adjustment":
+              return <UserMessage key={row.id} adjustment={row.adjustment} paused={task.status === "paused" || task.status === "pausing"}>
+                {row.adjustment.instruction}
+              </UserMessage>;
+            case "human":
+              return <UserMessage key={row.id}>{row.answers?.length ? row.answers.join("\n") : t(outcomes[row.outcome] || "已收到用户回复")}</UserMessage>;
+            case "thinking":
+              return <Progress key={row.id} row={row} active={live && row === last && row.phase !== "finished"} />;
+            case "lifecycle": {
+              const Icon = row.event === "operator_resume_requested" ? Play : Pause;
+              return <div key={row.id} className="wb-event-label"><Icon size={14} aria-hidden />{t(lifecycleLabels[row.event])}</div>;
+            }
+            case "step": {
+              const step = row.step;
+              const selected = step.key === selectedStep;
+              const { title, tool, goal } = workbenchConversationSummary(step);
+              if (step.kind === "question") {
+                const pending = step === latestQuestion;
+                const prompt = pending ? undefined : title;
+                const fallback = <Question row={step.question} promptInSummary={Boolean(prompt)} />;
+                return <div className="wb-exchange wb-step-exchange" data-role={step.role ?? "system"}
+                  key={step.key} ref={selected ? selectedRegion : undefined}>
+                  <StepRow taskId={task.id} row={step} rows={rows} activeRoundId={activeRoundId} title={prompt || t("向你提问")}
+                    tool={tool} selected={selected} selectedToolKey={selectedToolKey} onStep={toggleStep} onCloseSubstep={onCloseSubstep}
+                    preview={pending && renderQuestion ? renderQuestion(fallback) : fallback} />
+                </div>;
+              }
+              const { call, plan } = step;
+              const reason = call.planner?.reason || plan?.reason;
+              const planDetail = goal && <Plan reason={reason === goal ? undefined : reason}
+                roadmap={plan?.roadmap ?? plan?.lines ?? call.planner?.plan?.assumption_roadmap ?? []} />;
+              return <div className="wb-exchange wb-step-exchange" data-role={call.role} key={row.id} ref={selected ? selectedRegion : undefined}>
+                <StepRow taskId={task.id} row={step} rows={rows} activeRoundId={activeRoundId} title={title} tool={tool}
+                  selected={selected} selectedToolKey={selectedToolKey} onStep={toggleStep} onCloseSubstep={onCloseSubstep}
+                  detail={goal ? planDetail : selected && (call.executor?.action || call.executor?.dispatched_action) ? stepDetail : undefined} />
+              </div>;
+            }
           }
-          return <Tool key={row.id} row={row} active={live && row.ts >= (latestThinking?.ts ?? 0)} />;
         })}
-        {question}
-        {task.status === "waiting_for_input" && <div className="wb-waiting"><CircleHelp size={15} aria-hidden />{t("等待你回复或修改任务")}</div>}
-        {(task.status === "succeeded" || task.status === "failed" || task.status === "cancelled") &&
-          <div className="wb-reply">
-            <span className="text-xs font-semibold text-neon">ClickClick</span>
-            <p className="wb-bubble">{(task.status === "succeeded" ? task.result : task.failure_reason) || t(taskStatusLabel[task.status])}</p>
-          </div>}
+        {!latestQuestion && renderQuestion?.()}
+        {task.status === "waiting_for_input" && !renderQuestion && <p className="wb-waiting" role="status">{t("等待你回复或修改任务")}</p>}
+        {["succeeded", "failed", "cancelled"].includes(task.status) && <div className="wb-exchange">
+          <article className="wb-result" data-status={task.status}>
+          <header className="wb-event-label">
+            {task.status === "succeeded" ? <Check size={16} aria-hidden /> : <CircleAlert size={16} aria-hidden />}
+            {t(task.status === "succeeded" ? "任务结果" : task.status === "failed" ? "任务未完成" : "任务已取消")}
+          </header>
+          <p>{(task.status === "succeeded" ? task.result : task.failure_reason?.replace(/^[a-z][a-z0-9_]+:\s*/i, "")) || t(taskStatusLabel[task.status])}</p>
+          </article>
+        </div>}
       </div>
     </div>
     {!atEnd && <button type="button" className="wb-button wb-jump" onClick={() => {

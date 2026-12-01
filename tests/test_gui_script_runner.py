@@ -263,15 +263,20 @@ async def test_wait_polls_without_device_action_and_uses_bounded_step_time():
     assert len(txn.deadlines) >= 4 and max(txn.deadlines) <= 40
 
 
-async def test_parameterized_input_requires_the_selected_focused_editor():
+@pytest.mark.parametrize("prefix, observed_prefix, expected_status", [
+    (None, "", "succeeded"), ("Search, ", "Search, ", "succeeded"), ("Search, ", "Other, ", "failed"),
+])
+async def test_parameterized_input_requires_the_selected_focused_editor(prefix, observed_prefix, expected_status):
     raw = document(action={"type": "type", "target": {"resource_id": "query"}, "parameter": "value"},
                    after={"type": "target_present", "target": {"resource_id": "query", "text_parameter": "value"}})
     raw["parameters"] = {"value": {"max_length": 8}}
+    if prefix is not None:
+        raw["steps"][0]["after"][0]["target"]["text_prefix"] = prefix
     raw["final"] = raw["steps"][0]["after"]
     editor = element(12, "", [10, 10, 30, 30], resource_id="query")
     txn = FakeTransaction((READY_LABEL, editor),
                           perform=lambda transaction: setattr(transaction, "elements", (
-                              editor.model_copy(update={"text": "orchid"}),
+                              editor.model_copy(update={"text": observed_prefix + "orchid"}),
                           )))
     missing_focus = await run(raw, txn, parameters={"value": "orchid"})
     assert missing_focus.reason == "target_not_current_focused_editable" and txn.actions == []
@@ -287,7 +292,9 @@ async def test_parameterized_input_requires_the_selected_focused_editor():
 
     txn.observe_current = focused
     result = await run(raw, txn, parameters={"value": "orchid"})
-    assert result.status == "succeeded" and txn.actions[0].text == "orchid"
+    assert result.status == expected_status and txn.actions[0].text == "orchid"
+    if expected_status == "failed":
+        assert result.steps[0].reason == "postcondition_timeout"
     assert "orchid" not in result.model_dump_json()
 
 
@@ -298,6 +305,27 @@ async def test_postaction_wait_has_same_deadline_and_does_not_retry():
     assert len(transaction.actions) == 1
     assert result.steps[0].execution == "known"
     assert len(transaction.deadlines) >= 4 and transaction.deadlines[-1] < transaction.deadlines[2]
+
+
+@pytest.mark.parametrize("ready", [True, False])
+async def test_inferred_launch_screen_must_hold_before_the_next_action(ready):
+    raw = document()
+    raw["steps"].insert(0, {"id": "open", "before": [APP_IS], "action": {"type": "launch"},
+                            "after": [READY], "timeout_seconds": 0.04})
+    upgrade = element(-1, "Update required", [0, 0, 1, 1], interactable=False)
+
+    def perform(transaction):
+        if transaction.actions[-1].type == "launch":
+            transaction.elements = (READY_LABEL, PLAY) if ready else (upgrade,)
+        else:
+            transaction.elements = (DONE_LABEL,)
+
+    transaction = FakeTransaction((upgrade,), perform=perform)
+    verdict = await run(raw, transaction)
+    assert verdict.status == ("succeeded" if ready else "failed")
+    assert [action.type for action in transaction.actions] == (["launch", "tap_xy"] if ready else ["launch"])
+    if not ready:
+        assert verdict.failed_step_id == "open" and verdict.reason == "postcondition_timeout"
 
 
 @pytest.mark.parametrize("detail", [None, {"dispatch_unknown": True}, {"node_click_status": "outcome_unknown"}])

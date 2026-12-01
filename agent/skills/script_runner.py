@@ -92,7 +92,7 @@ def _matches_fields(element: UIElement, fields: SelectorFields, values: Mapping[
         return False
     expected_text = fields.text
     if fields.text_parameter is not None:
-        expected_text = values.get(fields.text_parameter)
+        expected_text = fields.parameter_text(values)
         if expected_text is None:
             return False
     # The trace uses the short role label, while a CanonicalUI element can keep the original class.
@@ -103,6 +103,7 @@ def _matches_fields(element: UIElement, fields: SelectorFields, values: Mapping[
         (element.hint, fields.hint), (element.ctx, fields.context),
         (element.states.get("checked"), fields.checked), (element.states.get("enabled"), fields.enabled),
         (element.states.get("selected"), fields.selected),
+        (element.states.get("focused"), fields.focused),
     ))
 
 

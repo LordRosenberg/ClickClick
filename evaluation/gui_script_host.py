@@ -114,10 +114,17 @@ class ScriptEvidence:
     def observation(self, package):
         key = package.observation_id
         if key not in self.observation_ids:
-            if self.store.db.get_agent_record(self.store.task_id, "observation", key) is None:
+            record = self.store.db.get_agent_record(self.store.task_id, "observation", key)
+            if record is None:
+                image = package.image_for_llm or package.clean_png or package.annotated_png
+                try:
+                    image_ref = self.store.artifacts.save_bytes("history_images", image) if image else None
+                except OSError:
+                    image_ref = None
                 self.store.put("observation", key, {
                     "app": package.ui.app_id, "text": package.text_for_llm,
                     "accepted": package.accepted, "captured_monotonic_ms": package.captured_monotonic_ms,
+                    "image_ref": image_ref, "recorded_at": time.time(),
                 })
             self.observation_ids.add(key)
         execution = current_execution.get()
@@ -148,6 +155,7 @@ class ScriptEvidence:
         event = {
             "step": seq, "script_step_id": parent_step_id or step.id, "origin": origin, "decision": "act",
             "observation_id": before.observation_id, "submitted_action": sanitized,
+            "after_observation_id": after.observation_id if after is not None else None,
             "action_result": payload,
         }
         if matched is not None:

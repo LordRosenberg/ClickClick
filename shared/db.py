@@ -499,20 +499,42 @@ class Database:
                 "SELECT * FROM traces WHERE task_id=? ORDER BY id ASC",
                 (task_id,),
             ).fetchall()
-        return [
-            TraceEvent(
-                task_id=r["task_id"],
-                node_id=r["node_id"],
-                step_seq=r["step_seq"],
-                kind=r["kind"],  # type: ignore[arg-type]
-                level=LogLevel(r["level"]),
-                message=r["message"],
-                payload_ref=r["payload_ref"],
-                payload=json.loads(r["payload_json"] or "{}"),
-                ts=r["ts"],
-            )
-            for r in rows
-        ]
+        return [self._row_to_trace(row) for row in rows]
+
+    def list_trace_page(
+        self, task_id: str, *, after_id: int, limit: int, kinds: tuple[str, ...],
+    ) -> list[tuple[int, TraceEvent]]:
+        kinds_sql = ", ".join("?" for _ in kinds)
+        rows = self._conn.execute(
+            f"SELECT * FROM traces WHERE task_id=? AND id>? AND kind IN ({kinds_sql}) "
+            "ORDER BY id ASC LIMIT ?",
+            (task_id, after_id, *kinds, limit),
+        ).fetchall()
+        return [(row["id"], self._row_to_trace(row)) for row in rows]
+
+    def latest_tool_trace(self, task_id: str, invocation_id: str, call_id: str) -> TraceEvent | None:
+        row = self._conn.execute(
+            "SELECT * FROM traces WHERE task_id=? "
+            "AND kind IN ('agent_tool_started', 'agent_tool_finished', 'agent_tool_failed') "
+            "AND json_extract(payload_json, '$.invocation_id')=? "
+            "AND json_extract(payload_json, '$.call_id')=? ORDER BY id DESC LIMIT 1",
+            (task_id, invocation_id, call_id),
+        ).fetchone()
+        return self._row_to_trace(row) if row else None
+
+    @staticmethod
+    def _row_to_trace(row: sqlite3.Row) -> TraceEvent:
+        return TraceEvent(
+            task_id=row["task_id"],
+            node_id=row["node_id"],
+            step_seq=row["step_seq"],
+            kind=row["kind"],  # type: ignore[arg-type]
+            level=LogLevel(row["level"]),
+            message=row["message"],
+            payload_ref=row["payload_ref"],
+            payload=json.loads(row["payload_json"] or "{}"),
+            ts=row["ts"],
+        )
 
     def append_agent_record(self, task_id: str, kind: str, key: str, payload: dict) -> dict:
         self._references_committed(payload)

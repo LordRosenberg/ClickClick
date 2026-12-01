@@ -2,6 +2,9 @@
   "com.xingin.xhs": {
     "aliases": ["小红书", "红书", "xhs", "xiaohongshu"]
   },
+  "com.larus.nova": {
+    "aliases": ["豆包", "doubao"]
+  },
   "com.tencent.mm": {
     "aliases": ["微信", "WeChat", "weixin"]
   },

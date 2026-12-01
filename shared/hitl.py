@@ -67,8 +67,18 @@ class Reply(StrictModel):
     interaction_id: str = Field(min_length=1, max_length=128)
     owner_version: int = Field(ge=1, strict=True)
     response_id: str = Field(min_length=1, max_length=128)
-    outcome: Literal["answered", "confirmed", "declined", "unable_to_answer", "cancel_task"]
+    outcome: Literal["answered", "confirmed", "declined", "unable_to_answer", "cancel_task", "pause_task"]
     answers: list[Answer] = Field(default_factory=list, max_length=3)
+
+    @property
+    def requests_pause(self) -> bool:
+        return self.outcome == "pause_task" or (
+            self.outcome == "answered" and any(
+                answer.option_id in {"pause", "pause_task"}
+                and answer.text.casefold() in {"先暂停", "暂停任务", "先暂停任务", "pause task", "pause for now"}
+                for answer in self.answers
+            )
+        )
 
 
 class HitlConfig(StrictModel):
@@ -163,7 +173,7 @@ class HumanInputBroker:
 
     def public(self, task_id, *, owner="console", binding=None):
         item = self.current(task_id)
-        if not item or item["status"] != "pending":
+        if not item or item["status"] != "pending" or item.get("paused_at") is not None:
             return None
         result = {key: item[key] for key in (
             "interaction_id", "task_id", "purpose", "questions", "owner", "owner_version",
@@ -268,7 +278,8 @@ class HumanInputBroker:
         if not task or (task.status != TaskStatus.WAITING_FOR_INPUT and not (
                 task.status == TaskStatus.PAUSED and self.is_script_confirmation(item))):
             raise InputConflict("task_not_waiting")
-        if (not item or item["status"] != "pending" or item["interaction_id"] != interaction_id
+        if (not item or item["status"] != "pending" or item.get("paused_at") is not None
+                or item["interaction_id"] != interaction_id
                 or item["owner_version"] != version or item["owner"] != owner
                 or (owner != "console" and not secrets.compare_digest(str(item.get("binding") or ""), str(binding or "")))):
             raise InputConflict("stale_or_wrong_answer_owner")
@@ -296,7 +307,8 @@ class HumanInputBroker:
     def takeover(self, task_id, *, interaction_id=None, owner_version=None):
         with self.db.transaction():
             item = self.current(task_id)
-            if not item or item["status"] != "pending" or item["owner"] == "delegated":
+            if (not item or item["status"] != "pending" or item.get("paused_at") is not None
+                    or item["owner"] == "delegated"):
                 raise InputConflict("no_managed_pending_interaction")
             if ((interaction_id is not None and interaction_id != item["interaction_id"]) or
                     (owner_version is not None and owner_version != item["owner_version"])):
@@ -336,11 +348,54 @@ class HumanInputBroker:
                         raise InputConflict("option_label_mismatch")
             elif reply.answers or (reply.outcome in {"confirmed", "declined"} and item["purpose"] != "confirmation"):
                 raise InputConflict("response_purpose_mismatch")
+            if reply.requests_pause:
+                item.update(response_id=reply.response_id, response_digest=digest)
+                self._pause_pending(item)
+                return True
             item.update(status="resolved", outcome=reply.outcome, answers=[a.model_dump(exclude_none=True) for a in reply.answers],
                         response_id=reply.response_id, response_digest=digest, responded_at=time.time(),
                         provenance=owner)
             self._save(item)
             self.db.update_task(task_id, status=TaskStatus.CANCELLED if reply.outcome == "cancel_task" else TaskStatus.QUEUED)
+        return True
+
+    def _pause_pending(self, item):
+        from shared.recovery_store import RecoveryStore
+
+        item["paused_at"] = time.time()
+        self._save(item)
+        RecoveryStore(self.db).control(item["task_id"], "pause")
+        self.db.update_task(item["task_id"], status=TaskStatus.PAUSED)
+
+    def pause_pending(self, task_id):
+        with self.db.transaction():
+            task = self.db.get_task(task_id)
+            item = self.current(task_id)
+            if not task or task.status != TaskStatus.WAITING_FOR_INPUT or not item or item["status"] != "pending":
+                return False
+            self._pause_pending(item)
+        return True
+
+    def resume_paused(self, task_id):
+        from shared.recovery_store import RecoveryStore
+
+        with self.db.transaction():
+            task = self.db.get_task(task_id)
+            item = self.current(task_id)
+            if (not task or task.status != TaskStatus.PAUSED or not item
+                    or item["status"] != "pending" or item.get("paused_at") is None):
+                return False
+            now = time.time()
+            deadline = item["deadline_at"] + max(0, now - item.pop("paused_at"))
+            if task.state is not None:
+                task_deadline = task.state.revisable.limits.deadline_at
+                if task_deadline is not None:
+                    deadline = min(deadline, task_deadline)
+            item.update(deadline_at=deadline, owner_version=item["owner_version"] + 1,
+                        presented=False, delivery_deadline_at=now + 30)
+            self._save(item)
+            RecoveryStore(self.db).control(task_id, "run")
+            self.db.update_task(task_id, status=TaskStatus.WAITING_FOR_INPUT)
         return True
 
     def reconcile(self, task_id):
@@ -354,6 +409,8 @@ class HumanInputBroker:
             if task.status in {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
                 item.update(status="invalidated", outcome="cancelled")
                 self._save(item)
+                return False
+            if item.get("paused_at") is not None:
                 return False
             if now >= item["deadline_at"]:
                 item.update(status="resolved", outcome="timeout", answers=[], provenance="runtime")

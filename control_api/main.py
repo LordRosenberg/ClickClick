@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -24,7 +24,7 @@ from agent.traces import TraceWriter
 from control_api.data_sources import ConsoleDataSources
 from control_api.services import ObservabilityQueries, task_execution_elapsed_ms
 from control_api.sse import EventBus, TooManySubscribers
-from control_api.workbench import workbench_event, workbench_task
+from control_api.workbench import workbench_event, workbench_task, workbench_tool_details, workbench_updates
 from driver.pool import DriverPool
 from driver.scrcpy_stream import REGISTRY as OBSERVATION_STREAMS
 from shared.artifacts import ArtifactStore
@@ -171,8 +171,9 @@ def create_app(
     recovery_store = RecoveryStore(db,artifacts)
     recovery = RecoveryCoordinator(orch,settings)
     skill_loop_jobs = SkillLoopJobs(db, settings, pool)
-    script_verification = ScriptFixtureVerification(settings, pool, skill_loop_jobs.fixture_slot) if fixture_config(settings) else None
-    script_jobs = ScriptGenerationJobs(db, artifacts, settings, verification=script_verification)
+    script_verification = ScriptFixtureVerification(settings, pool, skill_loop_jobs.fixture_slot)
+    script_jobs = ScriptGenerationJobs(db, artifacts, settings,
+                                      verification=script_verification if fixture_config(settings) else None)
     app.state.recovery = recovery
     app.state.script_generation_jobs = script_jobs
     app.state.skill_loop_jobs = skill_loop_jobs
@@ -689,9 +690,14 @@ def create_app(
         task = db.get_task(task_id)
         if task is None:
             raise HTTPException(404, "task not found")
-        if task.status in _TERMINAL or task.status in (TaskStatus.PAUSING, TaskStatus.PAUSED, TaskStatus.WAITING_FOR_INPUT):
+        if task.status in _TERMINAL or task.status in (TaskStatus.PAUSING, TaskStatus.PAUSED):
             return {"task_id": task_id, "status": task.status.value,
                     "pause_requested": task.status in (TaskStatus.PAUSING, TaskStatus.PAUSED)}
+        if task.status == TaskStatus.WAITING_FOR_INPUT:
+            if not app.state.human_input.pause_pending(task_id):
+                raise HTTPException(409, "task has no pending question to pause")
+            traces.write(task_id, kind="system", message="task_paused", payload={"event": "task_paused"})
+            return {"task_id": task_id, "status": "paused", "pause_requested": True}
         recovery_store.control(task_id,"pause")
         if task.status.value in RECOVERING:
             return {"task_id":task_id,"status":task.status.value,"pause_requested":True}
@@ -748,6 +754,10 @@ def create_app(
             return {"task_id": task_id, "status": task.status.value, "resumed": False}
         if task.status != TaskStatus.PAUSED and not budget_failure:
             raise HTTPException(409, "pause has not reached a safe checkpoint yet")
+        if (body is None or body.budget is None) and app.state.human_input.resume_paused(task_id):
+            traces.write(task_id, kind="system", message="operator_resume_requested",
+                         payload={"event": "operator_resume_requested"})
+            return {"task_id": task_id, "status": "waiting_for_input", "resumed": True}
         if task.state is None or not task.state.revisable.checkpoint_version:
             raise HTTPException(409, "task has no clean checkpoint")
         state = task.state
@@ -895,7 +905,9 @@ def create_app(
                  "status": task.status.value} for task in active[:24]]
 
     @app.get("/api/tasks/{task_id}/workbench")
-    async def task_workbench(task_id: str):
+    async def task_workbench(
+        task_id: str, response: Response, after_event_id: int | None = Query(default=None, ge=0),
+    ):
         located = data_sources.locate(task_id)
         if located is None:
             raise HTTPException(404, "task not found")
@@ -906,8 +918,55 @@ def create_app(
             preview_supported = safe_preview_projection(
                 task, settings=settings, pool=pool, enabled=True, base_url="",
             )["preview_support"]["status"] == "supported"
-        return workbench_task(task, source.db, read_only=source.read_only,
-                              preview_supported=preview_supported)
+        response.headers["Cache-Control"] = "no-store"
+        snapshot = workbench_task(task, source.db, read_only=source.read_only,
+                                  preview_supported=preview_supported)
+        if after_event_id is not None:
+            snapshot["updates"] = workbench_updates(source.db, task_id, after_event_id)
+        return snapshot
+
+    @app.get("/api/tasks/{task_id}/workbench/tool")
+    async def task_workbench_tool(
+        task_id: str, response: Response,
+        invocation_id: str = Query(min_length=1, max_length=256),
+        call_id: str = Query(min_length=1, max_length=256),
+    ):
+        located = data_sources.locate(task_id)
+        if located is None:
+            raise HTTPException(404, "task not found")
+        _, source = located
+        details = workbench_tool_details(source.db, task_id, invocation_id, call_id)
+        if details is None:
+            raise HTTPException(404, "tool call not found")
+        response.headers["Cache-Control"] = "no-store"
+        return details
+
+    @app.get("/api/tasks/{task_id}/workbench/step-frames")
+    def workbench_step_frames(
+        task_id: str, response: Response, step: int = Query(ge=0),
+        observation_id: str = Query(min_length=1, max_length=256),
+    ):
+        located = data_sources.locate(task_id)
+        if located is None:
+            raise HTTPException(404, "task not found")
+        _, source = located
+        response.headers["Cache-Control"] = "no-store"
+        # Native execution saves the zero-based StepReport before publishing its
+        # one-based Timeline tick. The observation identity disambiguates the report.
+        report = next((row for row in source.db.list_steps(task_id)
+                       if row["seq"] == step - 1 and row.get("observation_id") == observation_id
+                       and "executor_decision" in row), None)
+        if report is None:
+            return {"before": None, "after": None}
+
+        def frame(ref, obs_id):
+            if ref:
+                return ref
+            record = source.db.get_agent_record(task_id, "observation", obs_id) if obs_id else None
+            return record["payload"].get("image_ref") if record else None
+
+        return {"before": frame(report.get("annotated_ref"), observation_id),
+                "after": frame(report.get("post_annotated_ref"), report.get("post_observation_id"))}
 
     @app.get("/api/tasks/{task_id}/jev-checks")
     async def jev_checks(task_id: str) -> dict[str, Any]:
@@ -974,7 +1033,7 @@ def create_app(
             return StreamingResponse(
                 external_event_gen(),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
             )
         try:
             queue, unsubscribe = bus.subscribe(task_id)
@@ -1016,7 +1075,7 @@ def create_app(
             event_gen(),
             media_type="text/event-stream",
             headers={
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-cache, no-transform",
                 "X-Accel-Buffering": "no",
                 "Connection": "keep-alive",
             },
@@ -1048,6 +1107,20 @@ def create_app(
         if db.get_task(task_id) is None:
             raise HTTPException(404, "task not found")
         return script_jobs.status(task_id)
+
+    @app.get("/api/tasks/{task_id}/script-activity")
+    def get_script_activity(task_id: str, response: Response) -> dict[str, Any]:
+        located = data_sources.locate(task_id)
+        if located is None:
+            raise HTTPException(404, "task not found")
+        task, source = located
+        response.headers["Cache-Control"] = "no-store"
+        if source.read_only:
+            return {"generation": None, "steps": [], "runs": []}
+        generation = script_jobs.status(task_id)
+        if not generation and task.generate_test_script:
+            generation = {"status": "waiting"}
+        return {"generation": generation, **script_verification.activity(task_id, generation)}
 
     @app.get("/api/tasks/{task_id}/script-generation/download")
     async def download_generated_script(task_id: str) -> FileResponse:
@@ -1338,7 +1411,10 @@ def create_app(
         result = task_learning_traces(task_id, source, data_sources, _skills_lib().root,
             session_offset=session_offset, session_limit=session_limit, entry_limit=entry_limit,
             entry_before=entry_before, job_id=job_id, result_offset=result_offset, result_limit=result_limit)
-        result["running"] = task_id in orch._learning_jobs
+        closure = skill_loop_jobs.status(task_id) if not source.read_only else None
+        result["running"] = task_id in orch._learning_jobs or bool(
+            closure and closure["status"] in {"queued", "running"}
+        )
         return data_sources.decorate(result, source)
 
     @app.get("/api/tasks/{task_id}/skill-links")
@@ -1519,6 +1595,27 @@ def main() -> None:
         os.environ.update(saved_model)
         settings = get_settings()
     app = create_app()
+    gateway_warmup: asyncio.Task | None = None
+
+    async def warm_gateway() -> None:
+        from shared.llm_gateway import warm_up_gateway
+
+        try:
+            await warm_up_gateway()
+        except Exception as exc:
+            logger.warning("LLM gateway warm-up failed: %s", type(exc).__name__)
+
+    @app.on_event("startup")
+    async def _start_gateway_warmup() -> None:
+        nonlocal gateway_warmup
+        gateway_warmup = asyncio.create_task(warm_gateway(), name="llm-gateway-warmup")
+
+    @app.on_event("shutdown")
+    async def _stop_gateway_warmup() -> None:
+        if gateway_warmup is not None:
+            gateway_warmup.cancel()
+            await asyncio.gather(gateway_warmup, return_exceptions=True)
+
     ssl_certfile = settings.api_ssl_certfile or None
     ssl_keyfile = settings.api_ssl_keyfile or None
     if bool(ssl_certfile) != bool(ssl_keyfile):

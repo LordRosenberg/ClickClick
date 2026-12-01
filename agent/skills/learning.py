@@ -33,6 +33,10 @@ class LearningStopped(RuntimeError):
     pass
 
 
+class LearningModelOutputError(ValueError):
+    """The model response could not be decoded as a JSON object."""
+
+
 @dataclass
 class LearningBudget:
     max_calls: int = 24
@@ -196,7 +200,7 @@ class LearningBudget:
         from agent.skills.learner import _extract_json
         result = _extract_json(response.content)
         if result is None:
-            raise ValueError("model returned invalid JSON")
+            raise LearningModelOutputError("model returned invalid JSON")
         return result
 
 

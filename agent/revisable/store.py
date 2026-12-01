@@ -8,6 +8,7 @@ from typing import Any
 from agent.revisable.history import note_directory, page, stage_directory
 from agent.revisable.recall import source_id
 from agent.revisable.summary import project_summary
+from perception.input_evidence import interaction_envelope
 from perception.observation import ObservationPackage, decoded_image_size
 from shared.artifacts import ArtifactStore, image_suffix
 from shared.db import Database
@@ -131,6 +132,9 @@ class TaskStore:
             "crop_box": list(package.crop_box) if package.crop_box is not None else None,
             "pixel_provider": package.capture_meta.get("pixel_provider"),
         }
+        if package.accepted and package.mode.value != "image-only":
+            focus = interaction_envelope(package.interaction_state)["focused_editable"]
+            payload["focused_editable"] = focus if focus and not focus["password"] else None
         if not package.accepted:
             payload["reason"] = "observation_not_accepted"
         elif not package.clean_png:

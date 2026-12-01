@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
+import threading
 import types
 from typing import Any
 
@@ -27,6 +29,7 @@ from shared.llm_gateway import (
     GatewayQuotaError,
     complete,
     ReasoningConfig,
+    warm_up_gateway,
 )
 from shared.revisable import PlannerDecision
 
@@ -94,6 +97,45 @@ def _install_fake_litellm(monkeypatch, *, responses=None, exc=None):
 
 def _settings(**kw) -> Settings:
     return Settings(**kw)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(None, "True"), ("False", "False")])
+async def test_gateway_warmup_uses_local_metadata_by_default(monkeypatch, configured, expected):
+    _install_fake_litellm(monkeypatch)
+    if configured is None:
+        monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
+    else:
+        monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", configured)
+
+    assert await warm_up_gateway() is sys.modules["litellm"]
+    try:
+        assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == expected
+    finally:
+        if configured is None:
+            os.environ.pop("LITELLM_LOCAL_MODEL_COST_MAP", None)
+
+
+async def test_first_gateway_import_does_not_block_event_loop(monkeypatch):
+    calls = _install_fake_litellm(monkeypatch)
+    loop = asyncio.get_running_loop()
+    import_started = asyncio.Event()
+    allow_import = threading.Event()
+
+    def load():
+        loop.call_soon_threadsafe(import_started.set)
+        assert allow_import.wait(timeout=2)
+        return sys.modules["litellm"]
+
+    monkeypatch.setattr("shared.llm_gateway._load_litellm", load)
+    request = asyncio.create_task(complete("kimi-k3", [], settings=_settings()))
+    try:
+        await asyncio.wait_for(import_started.wait(), timeout=2)
+        assert not request.done()
+        assert not calls
+    finally:
+        allow_import.set()
+        await request
+
 
 async def test_new_chatgpt_model_explicit_responses_metadata_preserves_backend_name(monkeypatch,tmp_path):
     calls=_install_fake_litellm(monkeypatch)

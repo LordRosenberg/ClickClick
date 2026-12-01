@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_serializer, model_validator
 
 from agent.skills.script_visual import VisualTemplate
 from agent.skills.script_visual_object import VisualObject
@@ -30,6 +30,8 @@ class SelectorFields(_ScriptModel):
     role: Label | None = None
     text: Label | None = None
     text_parameter: Identifier | None = None
+    text_prefix: Label | None = None
+    focused: Literal[True] | None = None
     desc: Label | None = None
     hint: Label | None = None
     context: Label | None = None
@@ -44,7 +46,22 @@ class SelectorFields(_ScriptModel):
             raise ValueError("selector must specify semantic fields")
         if self.text is not None and self.text_parameter is not None:
             raise ValueError("selector text and text_parameter are mutually exclusive")
+        if self.text_prefix is not None and self.text_parameter is None:
+            raise ValueError("selector text_prefix requires text_parameter")
         return self
+
+    def parameter_text(self, values) -> str | None:
+        value = values.get(self.text_parameter)
+        return None if value is None else (self.text_prefix or "") + value
+
+    @model_serializer(mode="wrap")
+    def omit_unused_recording_fields(self, handler):
+        document = handler(self)
+        if self.text_prefix is None:
+            document.pop("text_prefix", None)
+        if self.focused is None:
+            document.pop("focused", None)
+        return document
 
 
 class RelativeSelector(_ScriptModel):

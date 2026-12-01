@@ -3,11 +3,11 @@ import { openTaskStream } from "@/api/sse";
 import type { TraceEvent } from "@/api/types";
 import { mergeWorkbenchEvents, type FeedRow } from "@/lib/workbenchFeed";
 
-export function useWorkbenchFeed(taskId: string, loaded: boolean, finished: boolean) {
+export function useWorkbenchFeed(taskId: string, streamEnabled: boolean, finished: boolean, savedEvents?: TraceEvent[]) {
   const [rows, setRows] = useState(() => new Map<string, FeedRow>());
   const [connection, setConnection] = useState<"connecting" | "open" | "retrying" | "closed">("connecting");
   useEffect(() => {
-    if (!taskId || !loaded) return;
+    if (!taskId || !streamEnabled) return;
     const pending: TraceEvent[] = [];
     let animation = 0;
     const flush = () => {
@@ -30,6 +30,9 @@ export function useWorkbenchFeed(taskId: string, loaded: boolean, finished: bool
       },
     }, "workbench");
     return () => { stream.close(); cancelAnimationFrame(animation); };
-  }, [taskId, loaded, finished]);
+  }, [taskId, streamEnabled, finished]);
+  useEffect(() => {
+    if (savedEvents?.length) setRows(previous => mergeWorkbenchEvents(previous, savedEvents));
+  }, [savedEvents]);
   return { rows, connection };
 }

@@ -1,17 +1,29 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowUp, ChevronDown, ListChecks, Pause, Play, Plus } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, ArrowUp, ChevronDown, ListChecks, Pause, Play, SlidersHorizontal } from "lucide-react";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  cancelTask, createTask, deviceLabel, getModelCatalog, getWorkbenchTask,
-  listDevices, listWorkbenchTasks, pauseTask, resumeTask, steerTask, type WorkbenchTask,
+  cancelTask, createTask, deviceLabel, getModelCatalog, getWorkbenchStepFrames, getWorkbenchTask,
+  listDevices, pauseTask, resumeTask, steerTask, type WorkbenchTask,
 } from "@/api/client";
 import { HumanInputInbox } from "@/components/HumanInputInbox";
-import { WorkbenchFeed } from "@/components/WorkbenchFeed";
+import { WorkbenchFeed, workbenchConversationSummary } from "@/components/WorkbenchFeed";
 import { WorkbenchLayout } from "@/components/WorkbenchLayout";
+import { JevChecksPanel } from "@/components/JevChecksPanel";
+import { SkillLearningPanel } from "@/components/SkillLearningPanel";
+import { LearningControls } from "@/components/LearningControls";
+import { TaskSkillLinks } from "@/components/TaskSkillLinks";
+import { TraceStream } from "@/components/TraceStream";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { WorkbenchHistory, WorkbenchLearningExecution, WorkbenchRunStats, WorkbenchStepDetail,
+  StepSelect, referenceForCall } from "@/components/WorkbenchTaskPanels";
+import { WorkbenchScriptPanel } from "@/components/WorkbenchScriptPanel";
+import type { WorkbenchObservation } from "@/components/WorkbenchScreen";
+import { useTaskTimeline } from "@/state/useTaskTimeline";
 import { t } from "@/lib/locale";
 import { taskCanPause, taskCanResume, taskIsNonterminal, taskStatusLabel } from "@/lib/taskLifecycle";
 import { useLocale } from "@/lib/useLocale";
+import { selectWorkbenchStepFrame, workbenchActionCall, workbenchSteps, workbenchStepToolRows, type StepFrameSide } from "@/lib/workbenchFeed";
 import { useWorkbenchFeed } from "@/state/useWorkbenchFeed";
 import "./workbench.css";
 
@@ -32,39 +44,20 @@ function useRequestKey() {
 function useWorkbenchRefresh() {
   const cache = useQueryClient();
   return () => {
-    for (const key of ["workbench-task", "workbench-tasks", "tasks", "devices", "human-input"]) {
+    for (const key of ["workbench-task", "workbench-tasks", "tasks", "task", "timeline", "devices", "human-input"]) {
       void cache.invalidateQueries({ queryKey: [key] });
     }
   };
 }
 
 function WorkbenchHeader({ task, children }: { task?: WorkbenchTask; children?: ReactNode }) {
-  const [switching, setSwitching] = useState(false);
-  const switcher = useRef<HTMLDetailsElement>(null);
-  const active = useQuery({ queryKey: ["workbench-tasks"], queryFn: listWorkbenchTasks, enabled: switching,
-    refetchInterval: switching ? 5000 : false });
   return <header className="wb-header">
     <div className="wb-task-title">
       <Link className="wb-button wb-icon" to="/" title={t("任务历史")} aria-label={t("任务历史")}><ArrowLeft size={17} /></Link>
-      <details ref={switcher} className="wb-popover" onToggle={event => setSwitching(event.currentTarget.open)}>
-        <summary className="wb-title-summary" title={task?.instruction}>
-          <h1 className="truncate text-base font-semibold">{task?.instruction.split("\n")[0] || t("新任务")}</h1>
-          <ChevronDown size={15} aria-hidden />
-        </summary>
-        <div className="wb-popup">
-          <Link className="wb-menu-item" to="/workbench" onClick={() => { if (switcher.current) switcher.current.open = false; }}>
-            <Plus size={15} aria-hidden />{t("新任务")}
-          </Link>
-          {active.isPending && <p className="wb-menu-item text-text-mute">{t("正在加载任务")}</p>}
-          {active.isError && <p className="wb-menu-item text-err">{t("无法加载任务")}</p>}
-          {active.data?.map(item => <Link key={item.id} className="wb-menu-item"
-            to={`/workbench/${encodeURIComponent(item.id)}`} onClick={() => { if (switcher.current) switcher.current.open = false; }}>
-            <span className="min-w-0 flex-1 truncate">{item.instruction}</span>
-            <span className="shrink-0 text-xs text-text-mute">{t(taskStatusLabel[item.status])}</span>
-          </Link>)}
-        </div>
-      </details>
-      {task && <span className="wb-task-status" data-status={task.status} role="status">{t(taskStatusLabel[task.status])}</span>}
+      <h1 className="truncate text-base font-semibold" title={task?.instruction}>{task?.instruction.split("\n")[0] || t("新任务")}</h1>
+      {task && <span className="wb-task-status" data-status={task.status} role="status">
+        {t(task.status === "failed" ? "任务未完成" : taskStatusLabel[task.status])}
+      </span>}
     </div>
     <div className="wb-header-actions">{children}</div>
   </header>;
@@ -175,7 +168,7 @@ function WorkbenchDraft() {
   </Composer>;
   return <>
     <WorkbenchHeader />
-    <WorkbenchLayout device={selectedDevice?.platform || label} composer={composer} execution={
+    <WorkbenchLayout history={<WorkbenchHistory />} device={selectedDevice?.platform || label} composer={composer} execution={
       <div className="wb-start"><div className="wb-start-icon"><ListChecks size={24} /></div>
         <h2 className="text-xl font-semibold">{t("派发任务")}</h2>
         <p className="text-sm text-text-mute">{t("在下方输入任务，选择一台设备后开始执行。")}</p>
@@ -192,16 +185,65 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
   const requestKey = useRequestKey();
   const [instruction, setInstruction] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [afterEventId, setAfterEventId] = useState(0);
+  const [section, setSection] = useState("conversation");
+  const [stepSelection, setStepSelection] = useState<{ key: string; locate: boolean; toolKey?: string } | null>(null);
+  const selectedKey = stepSelection?.key ?? null;
+  const selectedToolKey = stepSelection?.toolKey;
+  const [stepFrameSide, setStepFrameSide] = useState<StepFrameSide>("after");
+  const [diagnosticKey, setDiagnosticKey] = useState<string | null>(null);
+  const [observation, setObservation] = useState<WorkbenchObservation | null>();
+  const { timeline, task: fullTask } = useTaskTimeline(taskId, "poll");
+  const calls = timeline.data?.calls ?? [];
   const queryKey = ["workbench-task", taskId] as const;
-  const query = useQuery({ queryKey, queryFn: () => getWorkbenchTask(taskId),
+  const query = useQuery({ queryKey,
+    queryFn: ({ signal }) => getWorkbenchTask(taskId, afterEventId, signal),
+    refetchOnWindowFocus: true,
+    refetchIntervalInBackground: true,
     refetchInterval: context => {
+      if (context.state.data?.updates?.has_more) return 150;
       const status = context.state.data?.status;
       return taskIsNonterminal(status) ? status === "paused" ? 3500 : 1200 : false;
     } });
   const task = query.data;
   const active = taskIsNonterminal(task?.status);
   const finished = !active || Boolean(task?.read_only);
-  const { rows, connection } = useWorkbenchFeed(taskId, Boolean(task), finished);
+  const updates = task?.updates?.after_event_id === afterEventId ? task.updates : undefined;
+  const { rows, connection } = useWorkbenchFeed(
+    taskId, Boolean(task) && (!finished || !task?.updates), finished, updates?.events,
+  );
+  const steps = useMemo(() => workbenchSteps(calls, rows), [calls, rows]);
+  const selectedEntry = steps.find(step => step.key === selectedKey);
+  const selectedToolRow = selectedEntry && selectedToolKey
+    ? workbenchStepToolRows(selectedEntry).find(row => row.key === selectedToolKey) : undefined;
+  const primarySelected = selectedEntry && (selectedToolKey == null ||
+    (selectedToolRow && selectedToolRow.call === workbenchConversationSummary(selectedEntry).tool));
+  const selectedCall = primarySelected && selectedEntry?.kind === "role" ? selectedEntry.call : undefined;
+  const actionCall = selectedCall?.executor?.dispatched_action || selectedCall?.executor?.action ? selectedCall : undefined;
+  const deviceStep = actionCall?.step_seq;
+  const stepObservationId = actionCall?.observation?.observation_id;
+  const stepFrames = useQuery({
+    queryKey: ["workbench-step-frames", taskId, deviceStep, stepObservationId],
+    queryFn: () => getWorkbenchStepFrames(taskId, deviceStep!, stepObservationId!),
+    enabled: section === "conversation" && deviceStep != null && Boolean(stepObservationId),
+    staleTime: Infinity,
+  });
+  const stepFrame = selectWorkbenchStepFrame(
+    stepFrames.data?.before ?? actionCall?.observation?.som_ref,
+    stepFrames.data?.after ?? actionCall?.executor?.post_annotated_ref,
+    stepFrameSide,
+  );
+  const diagnosticEntry = steps.find(step => step.key === diagnosticKey);
+  const diagnosticCall = diagnosticEntry?.kind === "role" ? diagnosticEntry.call : undefined;
+  const diagnosticStep = diagnosticEntry?.kind === "question" ? diagnosticEntry.question.step : diagnosticCall?.step_seq;
+  const diagnosticTick = diagnosticCall?.[diagnosticCall.role];
+  const diagnosticInvocationIds = diagnosticEntry?.kind === "question" ? [diagnosticEntry.question.invocationId].filter(Boolean)
+    : [...(diagnosticTick?.agent_rounds ?? []), ...(diagnosticTick?.tool_calls ?? [])].map(item => item.invocation_id).filter(Boolean);
+  const jevSourceStep = diagnosticStep == null ? undefined : diagnosticEntry?.role === "executor"
+    ? Math.max(0, diagnosticStep - 1) : diagnosticStep;
+  useEffect(() => {
+    if (updates) setAfterEventId(updates.next_event_id);
+  }, [updates]);
   const devices = useQuery({ queryKey: ["devices"], queryFn: listDevices, staleTime: 5000 });
   const device = devices.data?.find(item => item.key === task?.device_serial);
   const label = device ? deviceLabel(device) : task?.device_serial ?? undefined;
@@ -257,36 +299,126 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
     if (row.role === "planner" || row.role === "reviewer") roleModels.decision ??= row.model;
   }
   const canPause = taskCanPause(task.status, task.read_only);
-  const canResume = active && taskCanResume(task.status, task.read_only, task.can_resume);
+  const canResume = taskCanResume(task.status, task.read_only, task.can_resume);
   const pausing = task.status === "pausing" || (lifecycle.isPending && lifecycle.variables === "pause");
   const resuming = lifecycle.isPending && lifecycle.variables === "resume";
-  const elapsed = Math.round((task.execution_elapsed_ms ?? 0) / 1000);
+  const frameCall = section === "conversation" ? selectedCall : section === "diagnostic" ? diagnosticCall : undefined;
+  const frameLabel = frameCall && t("第 {value0} 步", {
+    value0: section === "conversation" ? selectedToolRow?.substep ?? selectedEntry?.number : diagnosticEntry?.number,
+  });
+  const displayObservation = observation !== undefined ? observation ?? undefined : frameCall && frameLabel ? {
+    taskId,
+    ref: section === "conversation" && actionCall ? stepFrame.ref : referenceForCall(taskId, calls, frameCall).ref,
+    label: section === "conversation" && actionCall && stepFrame.ref && !stepFrame.comparable
+      ? `${frameLabel} · ${t(stepFrame.side === "before" ? "操作前" : "操作后")}` : frameLabel,
+    comparison: section === "conversation" && actionCall && stepFrame.comparable
+      ? { side: stepFrame.side, onChange: setStepFrameSide } : undefined,
+  } : undefined;
+  const selectStep = (key: string, locate: boolean, toolKey?: string) => {
+    setSection("conversation");
+    setStepSelection({ key, locate, toolKey });
+    setStepFrameSide("after");
+    setObservation(undefined);
+  };
+  const inspectStep = (key: string, toolKey?: string) => selectStep(key, true, toolKey);
+  const closeStep = () => { setStepSelection(null); setObservation(undefined); };
   return <>
     <WorkbenchHeader task={task}>
-      <details className="wb-popover wb-task-info">
-        <summary className="wb-button">{t("执行配置")}<ChevronDown size={13} aria-hidden /></summary>
-        <div className="wb-popup wb-info-popup">
-          <div>{t("设备")} <span>{label ?? "–"}</span></div>
-          <div>{t("规划与审查")} <span>{roleModels.decision || t("默认配置")}</span></div>
-          <div>{t("执行模型")} <span>{roleModels.executor || t("默认配置")}</span></div>
-          <div>{t("耗时")} <span>{Math.floor(elapsed / 60)}m {elapsed % 60}s</span></div>
-        </div>
+      <details className="wb-popover wb-execution-settings">
+        <summary className="wb-button"><SlidersHorizontal size={15} aria-hidden />{t("执行配置")}</summary>
+        <dl className="wb-popup">
+          <div><dt>{t("设备")}</dt><dd>{label ?? "–"}</dd></div>
+          <div><dt>{t("规划与审查")}</dt><dd>{roleModels.decision || t("默认配置")}</dd></div>
+          <div><dt>{t("执行模型")}</dt><dd>{roleModels.executor || t("默认配置")}</dd></div>
+        </dl>
       </details>
       {(canPause || canResume || (writable && pausing)) && <button className="wb-button" type="button"
-        disabled={pausing || lifecycle.isPending || cancelling} onClick={() => lifecycle.mutate(canResume ? "resume" : "pause")}>
+        disabled={pausing || lifecycle.isPending || cancelling} onClick={() => {
+          if (canResume && fullTask.data?.state?.revisable?.stop_reason === "budget_exhausted") {
+            navigate(`/tasks/${encodeURIComponent(taskId)}/details`);
+          } else lifecycle.mutate(canResume ? "resume" : "pause");
+        }}>
         {canResume ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
         {t(pausing ? "正在暂停" : resuming ? "正在恢复" : canResume ? "恢复任务" : "暂停任务")}
       </button>}
       {writable && active && <button className="wb-button wb-cancel" type="button" disabled={lifecycle.isPending || cancelling} onClick={() => {
         if (window.confirm(t("确定要取消这个任务吗？"))) lifecycle.mutate("cancel");
       }}>{t(cancelling ? "正在取消" : "取消任务")}</button>}
-      <Link className="wb-button" to={`/tasks/${encodeURIComponent(taskId)}`}>{t("查看详情")}</Link>
     </WorkbenchHeader>
-    <WorkbenchLayout task={task} device={screenDevice} execution={
-      <WorkbenchFeed task={task} rows={rows} connection={connection}
-        question={task.status === "waiting_for_input" && writable
-          ? <HumanInputInbox taskId={taskId} onAdjust={() => input.current?.focus()} /> : undefined} />
-    } composer={canSteer ? <Composer text={instruction} onChange={setInstruction} enabled={!lifecycle.isPending}
+    <WorkbenchLayout task={task} device={screenDevice} history={<WorkbenchHistory taskId={taskId} />}
+      observation={displayObservation} onLive={() => {
+        if (section === "conversation" && selectedKey) closeStep();
+        else if (section === "diagnostic" && diagnosticKey) setObservation(null);
+        else setObservation(undefined);
+      }} execution={
+      <Tabs className="flex min-h-0 flex-1 flex-col" value={section} onValueChange={next => {
+        setSection(next);
+        setObservation(undefined);
+      }}>
+        <TabsList className="wb-workspace-tabs" aria-label={t("任务工作台")}>
+          <TabsTrigger value="conversation">{t("任务对话")}</TabsTrigger>
+          <TabsTrigger value="diagnostic">{t("诊断")}</TabsTrigger>
+          <TabsTrigger value="learning">{t("Skill 学习")}</TabsTrigger>
+          <TabsTrigger value="scripts">{t("脚本录制与回放")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="conversation" className="wb-workspace-panel" forceMount data-hidden={section !== "conversation" ? "" : undefined}>
+          <div className="wb-metrics">
+            {steps.length > 0 && <>
+              <StepSelect steps={steps} selected={selectedKey} selectedToolKey={selectedToolKey} showSubsteps
+                onSelect={(key, toolKey) => { if (key) inspectStep(key, toolKey); }} />
+              <span className="wb-metrics-count">{t("已记录 {value0} 步", { value0: steps.length })}</span>
+            </>}
+            <WorkbenchRunStats timeline={timeline.data} elapsed={task.execution_elapsed_ms} calls={calls} />
+          </div>
+          <WorkbenchFeed task={task} steps={steps} rows={rows} connection={connection} selectedStep={selectedKey} selectedToolKey={selectedToolKey}
+            jumpRequest={stepSelection?.locate ? stepSelection : null}
+            onStep={key => { if (key === selectedKey && primarySelected) closeStep(); else selectStep(key, false); }}
+            onCloseSubstep={closeStep}
+            stepDetail={selectedEntry?.kind === "role" && <WorkbenchStepDetail call={selectedEntry.call} selected={selectedEntry.number} />}
+            renderQuestion={task.status === "waiting_for_input" && writable && section === "conversation"
+              ? fallback => <HumanInputInbox taskId={taskId} onAdjust={() => input.current?.focus()} fallback={fallback} /> : undefined} />
+        </TabsContent>
+        <TabsContent value="diagnostic" className="wb-workspace-panel">
+          <div className="wb-details-body">
+            <div className="wb-tab-filters">
+              <StepSelect steps={steps} selected={diagnosticKey} allowAll onSelect={key => {
+                setDiagnosticKey(key);
+                setObservation(undefined);
+              }} />
+              {diagnosticEntry && <button type="button" className="wb-button" onClick={() => inspectStep(diagnosticEntry.key)}>
+                {t("在对话中查看第 {value0} 步", { value0: diagnosticEntry.number })}</button>}
+              <Link className="wb-button ml-auto" to={`/tasks/${encodeURIComponent(taskId)}/details`}>{t("查看完整详情")}</Link>
+            </div>
+            <Tabs defaultValue="trace">
+              <TabsList><TabsTrigger value="trace">{t("Trace 流")}</TabsTrigger>
+                <TabsTrigger value="jev">{t("Jev 摘要检查")}</TabsTrigger></TabsList>
+              <TabsContent value="trace"><TraceStream taskId={taskId} step={diagnosticStep ?? undefined}
+                invocationIds={diagnosticInvocationIds} running={active && writable} /></TabsContent>
+              <TabsContent value="jev"><JevChecksPanel taskId={taskId} sourceStep={jevSourceStep}
+                invocationIds={diagnosticInvocationIds} running={active && writable} /></TabsContent>
+            </Tabs>
+          </div>
+        </TabsContent>
+        <TabsContent value="learning" className="wb-workspace-panel">
+          <div className="wb-scroll wb-activity-body space-y-3" tabIndex={0} aria-label={t("Skill 学习")}>
+            <SkillLearningPanel taskId={taskId} controls={<>
+              {!active && writable && <LearningControls taskId={taskId} />}
+              <TaskSkillLinks taskId={taskId} showCandidates={false} />
+            </>} onClearObservation={() => setObservation(undefined)} renderExecution={run =>
+              <WorkbenchLearningExecution run={run} onObservation={setObservation} />} />
+          </div>
+        </TabsContent>
+        <TabsContent value="scripts" className="wb-workspace-panel">
+          <div className="wb-scroll wb-activity-body" tabIndex={0} aria-label={t("脚本录制与回放")}>
+            <WorkbenchScriptPanel taskId={taskId} calls={calls} onObservation={setObservation} onSourceStep={step => {
+              const call = workbenchActionCall(calls, step);
+              if (call) inspectStep(call.call_key);
+            }} />
+          </div>
+        </TabsContent>
+        {timeline.isError && <p className="px-3 pb-2 text-xs text-err" role="alert">{t("无法加载步骤轨迹")}</p>}
+      </Tabs>
+    } composer={section !== "conversation" ? undefined : canSteer ? <Composer text={instruction} onChange={setInstruction} enabled={!lifecycle.isPending}
       busy={steering.isPending} input={input} label={followUp ? "追加任务" : "发送指令"}
       placeholder={t(followUp ? "输入指令以创建关联的新任务" : "输入指令以补充或修改当前任务")}
       error={steering.error?.message || lifecycle.error?.message}
@@ -297,7 +429,6 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
     </Composer> : <div className="wb-no-composer">
       {lifecycle.error && <p role="alert" className="wb-form-error">{lifecycle.error.message}</p>}
       {writable && active && !task.hitl_enabled && <p className="text-xs text-text-mute">{t("此任务未开启人工干预")}</p>}
-      {!active && <Link className="wb-button" to="/workbench"><Plus size={14} aria-hidden />{t("新任务")}</Link>}
     </div>} />
   </>;
 }
@@ -306,4 +437,11 @@ export function WorkbenchView() {
   useLocale();
   const { id } = useParams();
   return <div className="wb-root">{id ? <RunningWorkbench key={id} taskId={id} /> : <WorkbenchDraft />}</div>;
+}
+
+export function TaskWorkbenchRoute() {
+  const { id } = useParams();
+  const { hash, search } = useLocation();
+  if (hash.startsWith("#agent-call-") && id) return <Navigate replace to={`/tasks/${encodeURIComponent(id)}/details${search}${hash}`} />;
+  return <WorkbenchView />;
 }

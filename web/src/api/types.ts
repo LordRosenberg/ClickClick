@@ -194,8 +194,11 @@ export interface AgentUsage {
 export interface UsageMetrics {
     round_count?: number;
     input_tokens_total?: number | null;
+    input_tokens_p95?: number | null;
     output_tokens_total?: number | null;
+    output_tokens_p95?: number | null;
     llm_latency_ms_total?: number | null;
+    llm_latency_ms_p95?: number | null;
     cache_read_tokens_total?: number | null;
     cache_read_ratio?: number | null;
 }

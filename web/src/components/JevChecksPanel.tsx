@@ -120,16 +120,20 @@ export function JevTimelineChecks({ taskId, invocationIds, completionKey }: {
       entry={entry} taskId={taskId} inline />)}
   </section>;
 }
-export function JevChecksPanel({ taskId, running }: { taskId: string; running: boolean }) {
+export function JevChecksPanel({ taskId, running, sourceStep, invocationIds = [] }: {
+  taskId: string; running: boolean; sourceStep?: number; invocationIds?: string[];
+}) {
   useLocale();
   const query = useQuery({ queryKey: ["jev-checks", taskId], queryFn: () => getJevChecks(taskId),
     refetchInterval: running ? 3000 : false });
+    const checks = query.data?.checks.filter(entry => sourceStep === undefined || entry.source_steps.includes(sourceStep)
+      || entry.invocation_ids?.some(id => invocationIds.includes(id)));
   return <div className="space-y-3">
     <p className="text-xs text-text-mute">{t("每次摘要检查的实际Jev输入、输出及接纳结果。灰区和降级均不表示验证通过。")}</p>
     {query.isLoading && <p>{t("加载中…")}</p>}
     {query.error && <p className="text-err">{String(query.error)}</p>}
-    {query.data?.checks.length === 0 && <p className="text-xs text-text-mute">{t("暂无Jev检查记录。")}</p>}
-    {query.data?.checks.map((entry) => <Check key={`${entry.kind}:${entry.key}:${entry.version}:${entry.check_index}`}
+      {checks?.length === 0 && <p className="text-xs text-text-mute">{t("暂无Jev检查记录。")}</p>}
+      {checks?.map((entry) => <Check key={`${entry.kind}:${entry.key}:${entry.version}:${entry.check_index}`}
       entry={entry} taskId={taskId} />)}
   </div>;
 }

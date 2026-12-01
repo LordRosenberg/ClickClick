@@ -255,7 +255,13 @@ export function roundsForCall(call: RoleCall) {
             : call.executor;
     return tick?.agent_rounds ?? [];
 }
-/** Deduplicated live-safe model totals from the canonical call stream. */
+function percentile95(values: (number | null | undefined)[]) {
+    const ordered = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
+        .sort((a, b) => a - b);
+    return ordered[Math.ceil(ordered.length * 0.95) - 1] ?? null;
+}
+
+/** Deduplicated live-safe model statistics from the canonical call stream. */
 export function aggregateCallMetrics(calls: RoleCall[]): UsageMetrics {
     const seen = new Set<string>();
     const rounds = calls.flatMap(roundsForCall).filter((round) => {
@@ -265,7 +271,13 @@ export function aggregateCallMetrics(calls: RoleCall[]): UsageMetrics {
         seen.add(key);
         return true;
     });
-    return usageMetrics(rounds);
+    const completed = rounds.filter(round => round.stop_reason !== "pending" && round.stream_status == null);
+    return {
+        ...usageMetrics(rounds),
+        input_tokens_p95: percentile95(completed.map(round => round.usage?.input_tokens)),
+        output_tokens_p95: percentile95(completed.map(round => round.usage?.output_tokens)),
+        llm_latency_ms_p95: percentile95(completed.map(round => round.latency_ms)),
+    };
 }
 /** Canonical deep-link fragment for the outer role call, when recorded. */
 export function agentCallHash(call: RoleCall): string | null {

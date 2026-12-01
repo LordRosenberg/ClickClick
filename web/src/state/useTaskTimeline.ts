@@ -43,12 +43,13 @@ function withCalls(timeline: TaskTimeline): TaskTimeline {
  * The chronological `calls` stream includes every role invocation
  * outside the device-action steps. Obsolete Reviewer-scope traces are ignored.
  */
-export function useTaskTimeline(taskId: string | undefined) {
+export function useTaskTimeline(taskId: string | undefined, mode: "stream" | "poll" = "stream") {
     const qc = useQueryClient();
     const timeline = useQuery<TaskTimeline>({
         queryKey: taskId ? timelineKey(taskId) : ["timeline", "none"],
         queryFn: async () => withCalls(await getTimeline(taskId!)),
         enabled: !!taskId,
+        refetchInterval: query => mode === "poll" && taskIsNonterminal(query.state.data?.status) ? 2200 : false,
     });
     const task = useQuery({
         queryKey: taskId ? taskKey(taskId) : ["task", "none"],
@@ -68,7 +69,7 @@ export function useTaskTimeline(taskId: string | undefined) {
         }
     }, [taskId, task.data?.status, qc]);
     useEffect(() => {
-        if (!taskId)
+        if (!taskId || mode !== "stream")
             return;
         const current = timeline.data;
         if (!current || current.read_only || !isRunning(current.status))
@@ -183,6 +184,6 @@ export function useTaskTimeline(taskId: string | undefined) {
         return () => sub.close();
         // Re-run when the task transitions into/out of running.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [taskId, timeline.data?.status]);
+    }, [taskId, timeline.data?.status, mode]);
     return { timeline, task };
 }

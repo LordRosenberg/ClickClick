@@ -21,9 +21,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Any, Callable, Literal, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -39,6 +41,21 @@ GATEWAY_REQUEST_TIMEOUT_S = 60.0
 DEFAULT_GATEWAY_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0"
 )
+
+
+def _load_litellm() -> ModuleType:
+    # Model metadata ships with LiteLLM. Avoid a GitHub fetch during import
+    # unless the operator explicitly opts in through the vendor setting.
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    import litellm
+
+    return litellm
+
+
+async def warm_up_gateway() -> ModuleType:
+    # Python's import lock shares a concurrent cold import. Keep that wait
+    # off the API loop, including when the first request beats the warm-up.
+    return await asyncio.to_thread(_load_litellm)
 
 
 # ---------------------------------------------------------------------------
@@ -670,8 +687,7 @@ async def complete(
         max_output_tokens=max_output_tokens,
     )
 
-    # Lazy import so unit tests can mock the gateway without importing litellm.
-    import litellm  # type: ignore[import-not-found]
+    litellm = await warm_up_gateway()
 
     if _is_chatgpt_subscription_provider(model,s) and s.provider_for(model).get('api_mode')=='responses':
         # Explicit per-model metadata is needed when a newer subscription model

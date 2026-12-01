@@ -119,6 +119,22 @@ class ScriptGenerationJobs:
                                         "verification_reason": None, "replay_required": False})
         return self._read(task_id)
 
+    def regenerate_draft(self, task_id: str) -> bool:
+        """Explicitly re-author a blocked recording from its history without device replay."""
+        if self._closed:
+            return False
+        with self.db.transaction():
+            task, record = self.db.get_task(task_id), self._read(task_id)
+            if not (task and task.generate_test_script and task.status is TaskStatus.SUCCEEDED and record):
+                return False
+            if record.get("draft_only") and record["status"] in _PENDING | {"draft"}:
+                return True
+            if record["status"] not in {"blocked", "error"}:
+                return False
+            self._write(task_id, "queued", draft_only=True)
+        self.enqueue(task_id)
+        return True
+
     def enqueue(self, task_id: str) -> bool:
         """Schedule an opted-in, succeeded task outside its execution context."""
         return Context().run(self._enqueue, task_id)
@@ -180,11 +196,14 @@ class ScriptGenerationJobs:
                     details = {key: record[key] for key in ("bundle_ref", "script_hash", "step_modes", "replay_required")}
                     await self._verify(task, details)
                 else:
-                    self._write(task_id, "running")
-                    await self._generate(task, root, task_key)
+                    draft_only = {"draft_only": True} if record.get("draft_only") else {}
+                    self._write(task_id, "running", **draft_only)
+                    await self._generate(task, root, task_key, **draft_only)
             except asyncio.CancelledError:
-                if (self._read(task_id) or {}).get("status") != "verifying":
-                    self._write(task_id, "queued", reason="interrupted")
+                current = self._read(task_id) or {}
+                if current.get("status") != "verifying":
+                    self._write(task_id, "queued", reason="interrupted",
+                                **({"draft_only": True} if current.get("draft_only") else {}))
                 raise
             except (LearningStopped, TimeoutError):
                 self._write(task_id, "blocked", reason="script_generation_budget_exhausted")
@@ -196,7 +215,7 @@ class ScriptGenerationJobs:
             finally:
                 lock.close()
 
-    async def _generate(self, task, root: Path, task_key: str) -> None:
+    async def _generate(self, task, root: Path, task_key: str, *, draft_only=False) -> None:
         budget = LearningBudget(
             max_calls=self.settings.learning_default_calls,
             max_seconds=self.settings.learning_default_seconds,
@@ -223,7 +242,9 @@ class ScriptGenerationJobs:
             )
             details = {"bundle_ref": ref, "script_hash": script_hash, "replay_required": True,
                        "step_modes": ["image" if step.action.type == "tap_visual" else "tree" for step in script.steps]}
-            if self.verification is None:
+            if draft_only or report.get("defer_verification") is True:
+                self._write(task.id, "draft", **details, draft_only=True)
+            elif self.verification is None:
                 self._write(task.id, "draft", **details)
             else:
                 self._write(task.id, "verifying", **details)

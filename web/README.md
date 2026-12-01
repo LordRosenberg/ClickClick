@@ -13,6 +13,12 @@ npm run dev      # Vite dev server，http://127.0.0.1:5173
 开发期 Vite dev server 会把 `/api` 代理到 Control API（默认 `http://127.0.0.1:8080`，
 可用 `CLICKCLICK_API_PORT` 覆盖）。先启动后端（`clickclick-api`），再启动前端。
 
+### 用桌面版的任务历史预览前端
+
+保持 ClickClick 桌面服务运行，在 `web` 目录执行 `npm run dev:desktop`。
+打开 `http://127.0.0.1:5174/tasks/<任务 ID>`，即可通过现有桌面 API 查看任务。
+Vite 会热更新 React 和 CSS。预览使用独立端口，桌面版页面仍在 `18080`。
+
 ## 构建
 
 ```bash
@@ -36,7 +42,8 @@ npm run build    # 产物输出到 web/dist/
 ## 路由
 
 - `/` — 任务列表 / 仪表盘（含提交表单与失败列表）
-- `/tasks/:id` — 任务详情（Timeline、已保存的观测截图、Trace 流）
+- `/tasks/:id` — 任务工作台（对话、步骤与设备画面）
+- `/tasks/:id/details` — 完整任务详情（Timeline、观测截图、Trace 流）
 - `/device` — 在线设备列表（serial / 型号 / 忙闲）与截图查看说明
 - `/setup` — 桌面连接配置：模型 API、设备连接、MCP 注册与版本更新；通过安装器或 `clickclick setup` 打开授权入口
 

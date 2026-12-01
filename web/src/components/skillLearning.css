@@ -1,0 +1,78 @@
+.wb-learning-panel { display: grid; gap: 0.85rem; min-width: 0; }
+.wb-learning-panel h2 { color: var(--text); font-size: 0.95rem; font-weight: 650; }
+.wb-learning-results { display: grid; gap: 0.55rem; }
+.wb-learning-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.55rem; }
+.wb-learning-candidate {
+  min-width: 0; border: 1px solid var(--border-hi); border-radius: 0.75rem; background: var(--bg-2);
+}
+.wb-learning-candidate > summary {
+  display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 0.9rem; list-style: none;
+}
+.wb-learning-candidate > summary::-webkit-details-marker { display: none; }
+.wb-learning-candidate > summary:hover { background: var(--bg-3); border-radius: inherit; }
+.wb-learning-candidate[open] > summary .wb-action-arrow { transform: rotate(180deg); }
+.wb-learning-candidate-main { display: grid; gap: 0.25rem; flex: 1; min-width: 0; }
+.wb-learning-candidate-main strong { color: var(--text); font-size: 0.87rem; overflow-wrap: anywhere; }
+.wb-learning-candidate-main > span { color: var(--text-mute); font-size: 0.81rem; line-height: 1.5; overflow-wrap: anywhere; }
+.wb-learning-candidate-detail { display: grid; gap: 0.55rem; border-top: 1px solid var(--border); padding: 0.75rem 0.9rem; }
+.wb-learning-status {
+  border-radius: 0.35rem; padding: 0.24rem 0.48rem; white-space: nowrap;
+  color: var(--text-mute); background: var(--bg-3); font-size: 0.75rem; font-weight: 600;
+}
+.wb-learning-status[data-status="approved"] { color: var(--neon); background: color-mix(in srgb, var(--neon) 13%, transparent); }
+.wb-learning-status[data-status="pending"] { color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent); }
+.wb-learning-status[data-status="rejected"] { color: var(--err); background: color-mix(in srgb, var(--err) 13%, transparent); }
+.wb-learning-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; }
+.wb-learning-session { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 0.45rem; color: var(--text-mute); font-size: 0.8rem; }
+.wb-learning-session select { max-width: 100%; min-width: 0; }
+.wb-learning-filter { display: inline-flex; flex-wrap: wrap; padding: 0.15rem; border: 1px solid var(--border); border-radius: 0.5rem; }
+.wb-learning-filter button { padding: 0.32rem 0.55rem; border-radius: 0.35rem; color: var(--text-mute); font-size: 0.8rem; }
+.wb-learning-filter button:hover { color: var(--text); }
+.wb-learning-filter button[aria-pressed="true"] { color: var(--text); background: var(--bg-3); }
+.wb-learning-refresh { margin-inline-start: auto; }
+.wb-learning-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: 0.65rem;
+  border-block: 1px solid var(--border); padding: 0.65rem 0.2rem; font-variant-numeric: tabular-nums;
+}
+.wb-learning-metrics dt { color: var(--text-mute); font-size: 0.74rem; }
+.wb-learning-metrics dd { margin: 0.17rem 0 0; color: var(--text); font-size: 0.95rem; font-weight: 600; }
+.wb-learning-reserved dd { font-size: 0.8rem; color: var(--text-mute); }
+.wb-learning-used { color: var(--text-mute); font-size: 0.8rem; }
+.wb-learning-used > summary { width: fit-content; padding: 0.27rem 0; cursor: pointer; }
+.wb-learning-used > summary > span { margin-inline-start: 0.3rem; font-variant-numeric: tabular-nums; }
+.wb-learning-used > div { padding-top: 0.55rem; }
+
+.learning-controls { display: grid; gap: 0.55rem; min-width: 0; }
+.learning-controls-actions, .learning-controls-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.learning-controls-actions button {
+  display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.2rem; padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border); border-radius: 0.5rem; color: var(--text-mute); font-size: 0.8rem;
+}
+.learning-controls-actions button:hover, .learning-controls-actions button[aria-expanded="true"] { color: var(--text); background: var(--bg-2); border-color: var(--border-hi); }
+.learning-controls-actions button[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.learning-controls-body { display: grid; gap: 0.85rem; background: var(--bg-2); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.9rem; font-size: 0.82rem; }
+.learning-controls-body[hidden] { display: none; }
+.learning-controls-body fieldset { min-width: 0; }
+.learning-controls-body legend { margin-bottom: 0.45rem; font-weight: 600; }
+.learning-controls-config { display: grid; gap: 0.9rem; }
+.learning-mode-grid, .learning-budget-grid { display: grid; gap: 0.55rem; }
+.learning-mode-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.learning-budget-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+.learning-mode {
+  display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.65rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--bg-1);
+}
+.learning-mode:has(input:checked) { border-color: var(--neon); background: color-mix(in srgb, var(--neon) 7%, var(--bg-1)); }
+.learning-mode span { display: grid; gap: 0.2rem; }
+.learning-mode small { color: var(--text-mute); font-size: 0.76rem; line-height: 1.45; }
+.learning-mode input { margin-top: 0.16rem; }
+.learning-budget-grid label { display: grid; gap: 0.3rem; color: var(--text-mute); }
+.learning-budget-grid input {
+  min-width: 0; width: 100%; padding: 0.42rem 0.55rem; background: var(--bg-1); color: var(--text);
+  border: 1px solid var(--border); border-radius: 0.45rem; font-variant-numeric: tabular-nums;
+}
+.learning-consent { display: grid; gap: 0.45rem; }
+.learning-consent label { display: flex; align-items: flex-start; gap: 0.5rem; }
+.learning-consent input { margin-top: 0.15rem; }
+.learning-controls input[type="radio"], .learning-controls input[type="checkbox"] { accent-color: var(--neon); }
+.learning-controls-footer { padding-top: 0.8rem; border-top: 1px solid var(--border); }
+.learning-controls :is(button, input):focus-visible, .wb-learning-filter button:focus-visible { outline: 2px solid var(--neon); outline-offset: 2px; }

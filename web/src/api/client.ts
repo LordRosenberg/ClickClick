@@ -4,8 +4,8 @@
 // input/output viewers and the semantic-tree renderer.
 import type { DeviceInfo, FailedTask, ScriptGeneration, SkillLinks, SkillSummary, Task, TaskTimeline, TraceEvent, TreeRefPayload, ModelCatalog } from "./types";
 export const DEFAULT_SKILL_LEARN = false;
-async function getJson<T>(path: string): Promise<T> {
-    const res = await fetch(path, { headers: { Accept: "application/json" } });
+async function getJson<T>(path: string, options?: { cache?: RequestCache; signal?: AbortSignal }): Promise<T> {
+    const res = await fetch(path, { ...options, headers: { Accept: "application/json" } });
     if (!res.ok)
         throw new Error(`${res.status} ${await res.text()}`);
     return res.json() as Promise<T>;
@@ -50,16 +50,42 @@ export interface TaskAdjustment {
     feedback?: string;
     followup_task_id?: string;
 }
+export interface WorkbenchUpdates {
+    after_event_id: number;
+    next_event_id: number;
+    has_more: boolean;
+    events: TraceEvent[];
+}
 export interface WorkbenchTask extends Task {
     hitl_enabled: boolean;
     result: string | null;
     adjustments: TaskAdjustment[];
+    human_replies?: { interaction_id: string; outcome: string; ts: number; answers: string[] }[];
     models: { decision: string | null; executor: string | null };
     preview_supported: boolean;
     screenshot: { ref: string; recorded_at?: number } | null;
+    updates?: WorkbenchUpdates;
 }
-export function getWorkbenchTask(id: string): Promise<WorkbenchTask> {
-    return getJson(`/api/tasks/${encodeURIComponent(id)}/workbench`);
+export function getWorkbenchTask(id: string, afterEventId: number, signal: AbortSignal): Promise<WorkbenchTask> {
+    return getJson(`/api/tasks/${encodeURIComponent(id)}/workbench?after_event_id=${afterEventId}`,
+        { cache: "no-store", signal });
+}
+export interface WorkbenchToolDetails {
+    arguments: Record<string, unknown> | null;
+    result: Record<string, unknown> | null;
+    summary: string | null;
+    error: string | null;
+}
+export function getWorkbenchToolDetails(id: string, invocationId: string, callId: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ invocation_id: invocationId, call_id: callId });
+    return getJson<WorkbenchToolDetails>(`/api/tasks/${encodeURIComponent(id)}/workbench/tool?${query}`,
+        { cache: "no-store", signal });
+}
+export function getWorkbenchStepFrames(id: string, step: number, observationId: string) {
+    const query = new URLSearchParams({ step: String(step), observation_id: observationId });
+    return getJson<{ before: string | null; after: string | null }>(
+        `/api/tasks/${encodeURIComponent(id)}/workbench/step-frames?${query}`, { cache: "no-store" },
+    );
 }
 export function listWorkbenchTasks(): Promise<Pick<Task, "id" | "instruction" | "status">[]> {
     return getJson("/api/workbench/tasks");
@@ -72,6 +98,23 @@ export async function getScriptGeneration(id: string): Promise<ScriptGeneration 
 }
 export function approveScriptGeneration(id: string): Promise<ScriptGeneration> {
     return sendJson(`/api/tasks/${encodeURIComponent(id)}/script-generation/approve`, "POST");
+}
+export interface ScriptActivity {
+    generation: ScriptGeneration | null;
+    review?: { decision?: string | null; reason: string };
+    steps: { id: string; before: unknown; action: unknown; after: unknown; source_step?: number;
+        before_ref?: string | null; after_ref?: string | null }[];
+    runs: {
+        attempt: number; task_id: string; status: string; reason?: string | null;
+        steps: { seq: number; script_step_id?: string | null; origin?: string | null; action: unknown; result: { success?: boolean } | null;
+            before_ref?: string | null; after_ref?: string | null }[];
+        checks: { step_id: string; attempt: number; succeeded: boolean; execution: string; reason: string;
+            receipt?: unknown; before_ref?: string | null; after_ref?: string | null }[];
+        final_asserted?: boolean | null;
+    }[];
+}
+export function getScriptActivity(id: string): Promise<ScriptActivity> {
+    return getJson(`/api/tasks/${encodeURIComponent(id)}/script-activity`, { cache: "no-store" });
 }
 export interface JevCheckEntry {
     kind: string;
@@ -270,6 +313,7 @@ export async function getPendingSkill(id: string): Promise<{
     id: string;
     gist: string;
     target: string;
+    status?: import("./types").PendingSkill["status"];
     operation?: import("./types").PendingSkill["operation"];
     diff: string;
     new_text: string;
@@ -363,7 +407,8 @@ export interface LearningTraceSession {
     cost: Record<string, unknown> | null;
     updated_at: number;
     entries: LearningTraceEntry[];
-    histories: Array<{ namespace: string; task_id: string; available: boolean; status: string | null; data_source: string | null }>;
+    histories: Array<{ namespace: string; task_id: string; available: boolean; status: string | null;
+        data_source: string | null; created_at?: number | null }>;
 }
 export interface LearningTraces {
     task_id: string;

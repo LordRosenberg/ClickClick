@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from driver.fixture import DEFAULT_TREE, FixtureDriver
 from evaluation import gui_script_host, gui_scripts
+from shared.artifacts import ArtifactStore
 from shared.db import Database
 from shared.hitl import HumanInputBroker
 from shared.recovery_context import ExecutionContext
@@ -91,6 +92,13 @@ async def test_replay_checks_new_visible_record_without_confirmation_screen(repl
     try:
         completion = db.get_agent_record(result["task_id"], "gui_script_step_completion", "submit")["payload"]
         assert completion["next_index"] == 1 and completion["confirmation_id"] == "NEW-1"
+        step, = db.list_steps(result["task_id"])
+        before_id, after_id = step["observation_id"], step["after_observation_id"]
+        assert before_id and after_id and before_id != after_id
+        artifacts = ArtifactStore(settings.artifacts_dir)
+        for observation_id in (before_id, after_id):
+            observation = db.get_agent_record(result["task_id"], "observation", observation_id)["payload"]
+            assert artifacts.read_bytes(observation["image_ref"]).startswith(b"\x89PNG\r\n\x1a\n")
     finally:
         db.close()
 

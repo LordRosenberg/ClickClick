@@ -413,6 +413,26 @@ test("Planner is labelled before later calls and usage stays exact", () => {
   assert.equal(aggregateCallMetrics([calls[0], calls[0]]).input_tokens_total, 100);
 });
 
+test("model P95 uses the nearest rank over recorded, deduplicated rounds", () => {
+  const rounds = Array.from({ length: 20 }, (_, index) => {
+    const sample = index + 1;
+    return { ...round(sample, null), latency_ms: sample * 10, usage: { input_tokens: sample * 100, output_tokens: sample } };
+  }).reverse();
+  const live = [
+    { ...round(21, null), stop_reason: "pending", latency_ms: 0 },
+    { ...round(22, null), stop_reason: "streaming", stream_status: "streaming" as const, latency_ms: 0 },
+  ];
+  const call: RoleCall = {
+    call_key: "call", role: "executor",
+    executor: { kind: "executor_tick", agent_rounds: [...rounds, ...live] },
+  };
+  const metrics = aggregateCallMetrics([call, call]);
+  assert.equal(metrics.llm_latency_ms_p95, 190);
+  assert.equal(metrics.input_tokens_p95, 1900);
+  assert.equal(metrics.output_tokens_p95, 19);
+  assert.equal(aggregateCallMetrics([]).llm_latency_ms_p95, null);
+});
+
 test("SSE role calls preserve repeated same-step invocations and replay identity", () => {
   const first = {
     step_seq: 7,

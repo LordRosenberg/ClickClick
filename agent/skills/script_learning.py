@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -14,10 +15,11 @@ from agent.context_projection import estimate_context
 from agent.revisable.recall import source_id
 from agent.revisable.store import TaskStore
 from agent.skills.learner import resolve_learner_model
-from agent.skills.learning import LearningBudget, LearningStopped, digest
+from agent.skills.learning import LearningBudget, LearningModelOutputError, LearningStopped, digest
 from agent.skills.script_schema import GuiScript, ScriptStep, script_fingerprint, visual_templates
 from agent.skills.script_learning_signals import record_script_skill_signal
 from agent.skills.script_targeting import invariant_target, numbered_description_changed
+from shared.app_resolver import DEFAULT_APP_ALIAS_SEED_PATH, load_alias_seed_file, normalize_app_query
 from shared.config import Settings
 from shared.llm_gateway import GatewayError
 from shared.recovery_store import digest as replay_digest
@@ -115,6 +117,7 @@ class _Evidence:
     after_key: str = ""
     driver_point: tuple[float, float] | None = None
     coordinate_space_id: str = ""
+    needs_focus: bool = False
 
     def projection(self) -> dict:
         return {"source": self.source, "action": self.action, "target_index": self.target_index,
@@ -216,21 +219,39 @@ def _native_matches_action(tick: dict, submitted: dict, observation_id: str, *, 
                     and stage.get("action") == dispatched for stage in bound))
 
 
-def _check_source_task(task: TaskRecord, store: TaskStore) -> None:
+def _is_launcher_icon_tap(action: dict, receipt: dict, before: _Frame, after: _Frame) -> bool:
+    if (before.app != "com.miui.home" or action.get("type") != "tap"
+            or type(action.get("index")) is not int or action.get("surface_index") is not None
+            or receipt.get("native_action_performed") is not True):
+        return False
+    nodes = [node for node in before.nodes if node.get("index") == action["index"]]
+    if len(nodes) != 1 or nodes[0].get("raw_fields_redacted=true"):
+        return False
+    aliases = load_alias_seed_file(Path(__file__).resolve().parents[2] / DEFAULT_APP_ALIAS_SEED_PATH)
+    targets = {aliases.get(normalize_app_query(nodes[0].get(field, ""))) for field in ("text", "desc")}
+    return targets - {None} == {after.app}
+
+
+def _check_source_task(task: TaskRecord, store: TaskStore, *, allow_confirmation=False) -> None:
     if store.task_id != task.id or task.status != TaskStatus.SUCCEEDED:
         raise _Reject("source_task_must_have_succeeded")
     stored_task = store.db.get_task(task.id)
     if stored_task is None or stored_task.status != task.status or stored_task.instruction != task.instruction:
         raise _Reject("source_task_record_mismatch")
-    if store.records("human_input") or store.records("user_adjustment"):
+    inputs = store.records("human_input")
+    if store.records("user_adjustment") or any(
+        not allow_confirmation or row["payload"].get("purpose") != "confirmation"
+        or row["payload"].get("status") != "consumed" or row["payload"].get("outcome") != "confirmed"
+        for row in inputs
+    ):
         raise _Reject("source_requires_unreplayed_user_interaction")
 
 
 def _trace(task: TaskRecord, store: TaskStore, *, takeover_for: str | None = None,
-           frame_builder=None) -> list[_Evidence]:
+           frame_builder=None, selected_sources: list[str] | None = None) -> list[_Evidence]:
     mixed = frame_builder is not None
     build_frame = frame_builder or _frame
-    _check_source_task(task, store)
+    _check_source_task(task, store, allow_confirmation=selected_sources is not None)
     observations = {row["key"]: row for row in store.records("observation")}
     ticks = {}
     if takeover_for is None:
@@ -245,11 +266,19 @@ def _trace(task: TaskRecord, store: TaskStore, *, takeover_for: str | None = Non
               and (takeover_for is None or row["payload"].get("origin") == "takeover")]
     if not events or any(type(row["payload"].get("step")) is not int for row in events):
         raise _Reject("native_action_trace_unavailable")
+    events.sort(key=lambda row: row["payload"]["step"])
+    recorded_transactions = {((row["payload"].get("action_result") or {}).get("receipt") or {}).get("transaction_id")
+                             for row in events}
+    if selected_sources is not None:
+        selected = set(selected_sources)
+        events = [row for row in events if source_id("event", row) in selected]
+        if [source_id("event", row) for row in events] != selected_sources:
+            raise _Reject("recording_selected_events_invalid")
     evidence = []
     transactions = set()
     seen_steps = set()
     launched_app = None
-    for row in sorted(events, key=lambda item: item["payload"]["step"]):
+    for row in events:
         event = row["payload"]
         if takeover_for is not None and event.get("script_step_id") != takeover_for:
             raise _Reject("takeover_action_not_bound_to_failed_step")
@@ -303,20 +332,36 @@ def _trace(task: TaskRecord, store: TaskStore, *, takeover_for: str | None = Non
                                           start, end))
             continue
         before, after = build_frame(observations[start]), build_frame(observations[end])
+        if mixed and not evidence and before.app != after.app and _is_launcher_icon_tap(action, receipt, before, after):
+            evidence.append(_Evidence(source_id("event", row), before, after, "launch", None, None, None, None,
+                                      start, end))
+            continue
         if (before.app != after.app or (evidence and evidence[0].after.app != before.app)
                 or (launched_app is not None and before.app != launched_app)):
             raise _Reject("source_crosses_app_boundary")
         index = action.get("index")
         value = None
+        needs_focus = False
         if kind in _TEXT_ACTIONS:
             focused = [node for node in before.nodes if node.get("editable") and node.get("focused")]
             value = action.get("text")
-            if (len(focused) != 1 or focused[0].get("password") or action.get("text_redacted")
-                    or not isinstance(value, str) or not value):
+            if action.get("text_redacted") or not isinstance(value, str) or not value:
                 raise _Reject("source_input_binding_unavailable")
-            if index is not None and index != focused[0].get("index"):
+            if len(focused) == 1 and not focused[0].get("password") and (index is None or index == focused[0].get("index")):
+                index = focused[0].get("index")
+            elif mixed and kind == "replace_text" and type(index) is int:
+                target = next((node for node in before.nodes if node.get("index") == index), {})
+                details = (tick.get("action_result") or {}).get("detail") or {}
+                input_steps = details.get("input_steps") or {}
+                if (not target.get("editable") or not target.get("resource_id") or target.get("password")
+                        or target.get("raw_fields_redacted=true") or input_steps.get("focus") != "confirmed"
+                        or input_steps.get("readback") != "exact_match"):
+                    raise _Reject("source_input_target_not_already_focused")
+                needs_focus = True
+            elif len(focused) == 1:
                 raise _Reject("source_input_target_not_already_focused")
-            index = focused[0].get("index")
+            else:
+                raise _Reject("source_input_binding_unavailable")
         if kind in _TARGETED and (type(index) is not int or action.get("surface_index") is not None):
             raise _Reject("source_target_not_semantic")
         driver_point, coordinate_space_id = None, ""
@@ -326,8 +371,8 @@ def _trace(task: TaskRecord, store: TaskStore, *, takeover_for: str | None = Non
             coordinate_space_id = (tick.get("action_pipeline") or {}).get("coordinate_space_id", "")
         evidence.append(_Evidence(source_id("event", row), before, after, kind, index,
                                   action.get("direction"), value, action.get("duration_ms"),
-                                  start, end, driver_point, coordinate_space_id))
-    if mixed and any(receipt is not None and receipt not in transactions
+                                  start, end, driver_point, coordinate_space_id, needs_focus))
+    if mixed and any(receipt is not None and receipt not in recorded_transactions
                      and (tick.get("action_result") or {}).get("success") is True
                      and ((tick.get("action_result") or {}).get("receipt") or {}).get("dispatch_succeeded") is True
                      for (_, receipt), tick in ticks.items()):
@@ -337,15 +382,18 @@ def _trace(task: TaskRecord, store: TaskStore, *, takeover_for: str | None = Non
     return evidence
 
 
-def _selector_literals(selector, values) -> dict:
-    if selector.keys() - {"resource_id", "role", "text", "desc", "hint", "text_parameter"}:
+def _selector_literals(fields, values, *, selector=None) -> dict:
+    selector = fields.model_dump(exclude_none=True) if selector is None else selector
+    if selector.keys() - {"resource_id", "role", "text", "desc", "hint", "text_parameter", "text_prefix", "focused"}:
         raise _Reject("selector_outside_native_evidence")
     if "text_parameter" in selector:
-        parameter = selector.pop("text_parameter")
-        if parameter not in values:
+        expected = fields.parameter_text(values)
+        if expected is None:
             raise _Reject("script_parameter_not_grounded")
-        selector["text"] = values[parameter]
-    if not selector.keys() - {"role"}:
+        selector.pop("text_parameter")
+        selector.pop("text_prefix", None)
+        selector["text"] = expected
+    if not selector.keys() - {"role", "focused"}:
         raise _Reject("selector_has_no_distinguishing_value")
     return selector
 
@@ -370,12 +418,13 @@ def _matches(target, frame, values, *, actionable=False) -> list[dict]:
         # complete screen geometry from which to recover a display ordinal.
         raise _Reject("selector_order_not_grounded")
     count = selector.pop("expected_count", None)
-    ancestor = selector.pop("ancestor", None)
-    if ancestor is not None:
+    selector.pop("ancestor", None)
+    ancestor = None
+    if target.ancestor is not None:
         if not frame.ancestry_available:
             raise _Reject("selector_ancestor_not_grounded")
-        ancestor = _selector_literals(ancestor, values)
-    selector = _selector_literals(selector, values)
+        ancestor = _selector_literals(target.ancestor, values)
+    selector = _selector_literals(target, values, selector=selector)
     matches = [node for node in frame.nodes if (not actionable or "index" in node)
                and _matches_literals(node, selector)
                and (ancestor is None or _has_ancestor(node, frame, ancestor))]
@@ -440,7 +489,7 @@ def _check_path(steps, evidence: list[_Evidence], *, parameter_names) -> dict[st
 def _reject_input_literals(value, inputs) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
-            if key in {"text", "desc", "hint", "resource_id"} and isinstance(item, str) and item in inputs:
+            if key in {"text", "text_prefix", "desc", "hint", "resource_id"} and isinstance(item, str) and item in inputs:
                 raise _Reject("script_contains_demonstrated_input")
             _reject_input_literals(item, inputs)
     elif isinstance(value, list):
@@ -502,7 +551,7 @@ async def _ask(settings, budget, model, role, system, packet, *, visual_parts=()
         return [{"role": "system", "content": system}, {"role": "user", "content": content}]
 
     messages = project()
-    if estimate_context(messages) > limit:
+    if estimate_context(messages) > limit and all("before" in event and "after" in event for event in packet.get("events", [])):
         packet = _compact_native_packet(packet)
         system += ("\nThe before/after source IDs in events identify entries in observations. Each observation's "
                    "node_ids list indexes the shared nodes array. The projection retains every native field and event.")
@@ -514,9 +563,29 @@ async def _ask(settings, budget, model, role, system, packet, *, visual_parts=()
     return await budget.ask(model, system, packet, settings)
 
 
+async def _ask_recording_reply(settings, budget, model, role, system, packet, schema, *,
+                               invalid_reason, allow_skip=False, reserve_calls=0, visual_parts=()):
+    """Allow one format repair while leaving the original evidence and quality checks intact."""
+    for attempt in range(2):
+        try:
+            reply = await _ask(settings, budget, model, role, system, packet, visual_parts=visual_parts)
+            if allow_skip and reply.get("decision") == "skip":
+                return None
+            return schema.model_validate(reply)
+        except (LearningModelOutputError, ValidationError) as exc:
+            if attempt or budget.remaining_calls() <= reserve_calls or budget.remaining_seconds() <= 0:
+                raise _Reject(invalid_reason) from exc
+            issues = ["invalid_json"]
+            if isinstance(exc, ValidationError):
+                issues = sorted({issue["type"] for issue in exc.errors(include_input=False)})
+            system += ("\nThe previous response failed format validation: " + ", ".join(issues)
+                       + ". Return one complete JSON object matching the fields and examples above. "
+                       "Use only the supplied evidence. Do not add fields or relax a verification requirement.")
+
+
 async def _review_candidate(settings, budget, task, script, evidence, *, base=None, assisted_receipt=None,
                             assisted_run_hash=None,
-                            recording_frames=None, recording_modes=None, visual_parts=()):
+                            recording_frames=None, recording_modes=None, visual_parts=(), selection_evidence=None):
     bound_hash = script_fingerprint(script)
     body = script.model_dump(mode="json")
     provenance = {"task_id": task.id, "goal": task.instruction,
@@ -536,6 +605,14 @@ async def _review_candidate(settings, budget, task, script, evidence, *, base=No
             "mode_by_event": recording_modes, "retained_frames": recording_frames,
             "validation": "Original pixels verified demonstrated touch, object identity and observed effect.",
         }
+    if selection_evidence is not None:
+        provenance["selection"] = {
+            "omissions": [item["event"] for item in selection_evidence["omissions"]],
+            "confirmations": [item["source"] for item in selection_evidence["confirmations"]],
+            "inferred_after": selection_evidence["inferred_after"],
+        }
+        provenance["source_hash"] = digest({"original": provenance["source_hash"], "selection": provenance["selection"]})
+        comparison["recording_selection"] = selection_evidence
     if base is not None:
         provenance["base_hash"] = script_fingerprint(base)
         provenance["assisted_run_hash"] = assisted_run_hash
@@ -545,14 +622,28 @@ async def _review_candidate(settings, budget, task, script, evidence, *, base=No
         packet["app_id"] = script.app_id
     model = (settings.skill_reviewer_model or "").strip() or resolve_learner_model(settings)
     system = REVIEW_SYSTEM
+    if selection_evidence is not None:
+        system += ("\nReview this selected recording as an unverified draft. Accept only when the retained "
+                   "actions cover the goal, excluded confirmations concern incidental preparation, and "
+                   "the runtime checks each inferred transition before another action. A later recorded "
+                   "observation grounds the expected condition, not causal proof of skipping actions. "
+                   "Reject an unconditional recovery re-submission when the first submitted request "
+                   "already covers the goal. An old or partial result must not satisfy a condition "
+                   "intended to wait for the complete result. "
+                   "A recorded confirmed focus-and-replace may be materialized as a focus tap and a "
+                   "guarded replace_text step targeting the same editor.")
     if visual_parts:
         system += ("\nFor each visual step the attached BEFORE and AFTER crops are actual retained pixels of the "
                    "same recorded object, labeled by action event. The program already verified a unique pixel "
                    "match, the demonstrated touch and the change from before to after. Independently check whether "
                    "the visible cues and semantic transitions support the task's outcome. A tree-to-image transition "
                    "can have no native nodes. Its visual guard was verified on the exact receipt frame.")
-    raw = await _ask(settings, budget, model, "skill_reviewer", system, packet, visual_parts=visual_parts)
-    review = _Review.model_validate(raw)
+    if recording_modes is not None:
+        review = await _ask_recording_reply(settings, budget, model, "skill_reviewer", system, packet, _Review,
+                                           invalid_reason="script_reviewer_response_invalid", visual_parts=visual_parts)
+    else:
+        raw = await _ask(settings, budget, model, "skill_reviewer", system, packet, visual_parts=visual_parts)
+        review = _Review.model_validate(raw)
     if review.script_hash != bound_hash or review.decision != "accept":
         return _result(budget, "rejected", "script_reviewer_rejected", review=review.model_dump())
     return _result(budget, "candidate", "candidate_reviewed_replay_required", candidate={

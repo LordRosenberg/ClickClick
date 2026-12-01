@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Timeline } from "@/components/Timeline";
 import { TraceStream } from "@/components/TraceStream";
 import { StepInspector } from "@/components/StepInspector";
+import { scriptMessages, scriptVerificationMessages } from "@/components/WorkbenchScriptPanel";
 import { TaskHeader } from "@/components/TaskHeader";
 import { ObservationPanel } from "@/components/ObservationPanel";
 import { resolveObservationImage } from "@/lib/observationImage";
@@ -32,26 +33,6 @@ import type { RoleCall } from "@/api/types";
 
 type SelectedConversationVisual = ConversationVisual & {
   callKey: string | null;
-};
-
-const scriptMessages = {
-  waiting: "等待生成脚本",
-  queued: "等待生成脚本",
-  running: "正在生成录制脚本…",
-  verifying: "正在专用模拟器独立回放脚本…",
-  draft: "脚本草稿已生成，等待回放验证",
-  blocked: "未能从轨迹生成完整脚本",
-  error: "脚本生成失败",
-};
-
-const scriptVerificationMessages: Record<string, string> = {
-  automatically_registered: "两次独立回放通过，脚本已自动登记",
-  approved: "脚本已批准登记",
-  verified_pending_review: "两次独立回放通过，脚本待发布审批",
-  validation_incomplete: "脚本草稿已生成，独立复验未通过",
-  automatic_enrollment_deferred: "脚本草稿已生成，登记条件未满足",
-  blocked: "脚本草稿已生成，暂不能复验",
-  error: "脚本草稿已生成，复验失败",
 };
 
 export function TaskDetailView() {

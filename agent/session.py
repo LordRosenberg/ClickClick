@@ -1765,7 +1765,9 @@ class AgentSession:
                 reasoning_effort=resp.reasoning.effort,
                 reasoning_summary_preference=resp.reasoning.summary_preference,
                 reasoning_summary=_scrub_sensitive_values(resp.reasoning.summary, context),
-                progress_text=progress_text or None,
+                progress_text=progress_text or _scrub_sensitive_values(
+                    redact_value(resp.content, max_string=4000), context,
+                ) or None,
             )
             llm_rounds.append(round_record)
             await _emit(event_sink, "agent_llm_round_finished", round_record.model_dump())

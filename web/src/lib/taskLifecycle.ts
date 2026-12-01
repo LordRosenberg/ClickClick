@@ -10,7 +10,7 @@ export function taskIsNonterminal(status?: string): boolean {
 }
 
 export function taskCanPause(status?: string, readOnly = false): boolean {
-  return !readOnly && (status === "queued" || status === "running");
+  return !readOnly && (status === "queued" || status === "running" || status === "waiting_for_input");
 }
 
 export function taskCanResume(status?: string, readOnly = false, canResumeFailure = false): boolean {

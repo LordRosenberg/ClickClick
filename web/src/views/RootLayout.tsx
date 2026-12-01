@@ -15,7 +15,9 @@ const navItems = [
 
 export function RootLayout() {
   const { locale, setLocale } = useLocale();
-  const workbench = Boolean(useMatch("/workbench/*"));
+  const legacyWorkbench = useMatch("/workbench/*");
+  const taskWorkbench = useMatch({ path: "/tasks/:id", end: true });
+  const workbench = Boolean(legacyWorkbench || taskWorkbench);
   return (
     <div className={cn("bg-bg-base text-text", workbench ? "flex h-dvh flex-col" : "min-h-screen")}>
       <header className="sticky top-0 z-20 shrink-0 border-b border-border bg-bg-base/80 backdrop-blur">
@@ -35,7 +37,7 @@ export function RootLayout() {
                 className={({ isActive }) =>
                   cn(
                     "rounded border px-3 py-1 font-mono text-xs uppercase tracking-wide transition-colors",
-                    isActive
+                    isActive || (item.to === "/workbench" && taskWorkbench)
                       ? "border-neon/40 bg-neon/10 text-neon shadow-neon"
                       : "border-border bg-transparent text-text-mute hover:border-border-hi hover:bg-bg-2 hover:text-text",
                   )

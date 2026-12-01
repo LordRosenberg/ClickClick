@@ -1,5 +1,6 @@
 """Experimental architecture invariants, without a provider or device."""
 
+import asyncio
 import json
 
 import pytest
@@ -16,6 +17,65 @@ from shared.db import Database
 from shared.llm_gateway import GatewayResponse, ToolCall
 from shared.revisable import Plan, PlannerDecision, Stage
 from shared.schemas import AgentState
+
+
+async def test_first_planner_overlaps_device_date_with_observation(tmp_path, monkeypatch):
+    from agent.runtime import create_orchestrator
+    from agent.session import AgentSession
+    from agent.traces import TraceWriter
+    from driver.fixture import FixtureDriver
+    from shared.schemas import TaskStatus
+
+    settings = Settings(_env_file=None, data_dir=tmp_path, agent_architecture="plan_executor")
+    db = Database(settings.db_path)
+    artifacts = ArtifactStore(settings.artifacts_dir)
+    driver = FixtureDriver()
+    runtime = create_orchestrator(db, TraceWriter(db, artifacts), driver=driver,
+                                  artifacts=artifacts, settings=settings)
+    date_started = asyncio.Event()
+    capture_finished = asyncio.Event()
+    original_observe = runtime._observe
+    original_bind = AgentSession.bind_device_skills
+    bound_roles = []
+    warmups = []
+
+    async def date():
+        date_started.set()
+        await capture_finished.wait()
+        return "2026-12-01"
+
+    async def observe(**kwargs):
+        await date_started.wait()
+        package = await original_observe(**kwargs)
+        capture_finished.set()
+        return package
+
+    async def warm():
+        warmups.append(True)
+
+    async def bind(self, bound_driver):
+        bound_roles.append(self.role)
+        await original_bind(self, bound_driver)
+
+    async def complete(model, messages, **kwargs):
+        context = next(json.loads(message["content"]) for message in messages
+                       if isinstance(message.get("content"), str)
+                       and message["content"].startswith('{"original_instruction":'))
+        assert context["current_device_date"] == "2026-12-01"
+        assert bound_roles == ["planner"]
+        return response(("submit_planner_decision", {"decision": "complete", "reason": "Done"}))
+
+    driver.current_device_date = date
+    driver.warm_observation_provider = warm
+    monkeypatch.setattr(runtime, "_observe", observe)
+    monkeypatch.setattr(AgentSession, "bind_device_skills", bind)
+    monkeypatch.setattr("agent.session.complete", complete)
+    task = db.create_task("Read the screen", device_serial="fixture")
+    try:
+        assert await asyncio.wait_for(runtime.run_task(task.id), timeout=5) == TaskStatus.SUCCEEDED
+        assert not warmups
+    finally:
+        db.close()
 
 
 def test_console_exposes_latest_revisable_plan_without_reconstructing_old_progress(setup):

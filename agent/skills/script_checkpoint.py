@@ -198,7 +198,7 @@ class ScriptCheckpoint:
             })
             self._save({**record, "resolved_limited": [*record["resolved_limited"], operation["operation_id"]]})
 
-    def _close_verified_transport(self, operation, step_id):
+    def _close_verified_transport(self, operation, step_id, observation_id):
         """Close an interrupted T1/T2 using ordinary T3 without changing its receipt."""
         if operation is None or operation["operation_status"] == "committed":
             return None
@@ -221,6 +221,7 @@ class ScriptCheckpoint:
         state.revisable.execution_count += units
         db.add_step_and_update_state(self.task_id, state.revisable.stage_id, seq, {
             "script_step_id": step_id, "action": operation["action"], "reason": "script_business_result_verified",
+            "observation_id": operation["before_observation_id"], "after_observation_id": observation_id,
             "recovery_operations": outcomes,
         }, state)
         return state
@@ -247,7 +248,7 @@ class ScriptCheckpoint:
                 "before_observation_id": operation["before_observation_id"] if operation else None,
                 "observation_id": observation_id, "evidence": evidence, "confirmation_id": identifier,
             })
-            state = self._close_verified_transport(operation, step_id)
+            state = self._close_verified_transport(operation, step_id, observation_id)
             self._save({**record, "cursor": index + 1, "resolved_limited": [],
                         "receipts": [*record["receipts"], receipt]}, state=state)
         if state is not None:

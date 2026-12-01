@@ -200,22 +200,17 @@ class PlanOrchestrator(Orchestrator):
         reviewer,
         executor,
         *,
-        provider_warm_task=None,
+        device_date_task=None,
         max_device_actions=None,
         max_action_attempts=None,
         app_build_reads=None,
         task_store=None,
         stop_before_turn=None,
     ):
-        if provider_warm_task is not None:
-            await asyncio.gather(provider_warm_task, return_exceptions=True)
         if self.is_pause_requested(task_id):
             return self._pause(task_id, state)
         if not state.recovery:
             await self._wake_and_unlock()
-        # Resolve system scope before inspecting Planner-selected skill IDs.
-        # Executor.act_once binds too late for the handoff below.
-        await executor._session.bind_device_skills(executor.driver)
         store = task_store if task_store is not None else TaskStore(self.db, self.artifacts, task_id)
         store.jev_status_context = self.settings.jev_status_context and self.settings.jev_mode == "enforce"
         store.budget_snapshot = partial(self._remaining_budget, state)
@@ -238,6 +233,8 @@ class PlanOrchestrator(Orchestrator):
         refresh_before_executor = runtime.next_role == "executor" and carried is None
         device_actions = 0
         action_attempts = 0
+        first_observation = True
+        executor_skills_bound = False
         while True:
             runtime = state.revisable
             if (cancelled := self._soft_cancel_if_requested(task_id, state)) is not None:
@@ -261,7 +258,23 @@ class PlanOrchestrator(Orchestrator):
                 runtime.delivered_context = {}
                 carried = None
             try:
+                if first_observation:
+                    observation_started = time.monotonic()
                 package = carried or await self._observe(will_send_image=True)
+                if first_observation:
+                    first_observation = False
+                    self.traces.write(
+                        task_id, kind="system", message="first_observation_ready",
+                        step_seq=state.step_number,
+                        payload={"elapsed_ms": round((time.monotonic() - observation_started) * 1000),
+                                 "reused": carried is not None},
+                    )
+                if device_date_task is not None:
+                    date = await device_date_task
+                    device_date_task = None
+                    if date is not None:
+                        state.current_device_date = date
+                        self.db.update_task(task_id, state=state)
                 carried = None
                 if state.recovery:
                     state.recovery["current_observation_id"] = package.observation_id
@@ -357,6 +370,10 @@ class PlanOrchestrator(Orchestrator):
                     carried = package
                     self._persist(task_id, state)
                     continue
+                if not executor_skills_bound:
+                    # The Executor needs its own device profile before validating the handoff.
+                    await executor._session.bind_device_skills(executor.driver)
+                    executor_skills_bound = True
                 stage = runtime.stage
                 state.current_subgoal = (
                     stage.goal if stage else "Verify the original instruction is satisfied."
@@ -500,7 +517,7 @@ class PlanOrchestrator(Orchestrator):
                 executor.store = store
                 executor.pause_requested = lambda: self.is_pause_requested(task_id)
                 executor.cancel_requested = lambda: self.is_cancel_requested(task_id)
-                await executor._session.bind_device_skills(executor.driver)
+                executor_skills_bound = False
                 carried = None
                 refresh_before_executor = True
                 continue

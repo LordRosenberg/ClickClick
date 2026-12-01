@@ -21,6 +21,7 @@ import {
   updateSkill,
 } from "@/api/client";
 import type { PendingSkill, SkillSummary } from "@/api/types";
+import { candidateStatusLabel } from "@/lib/learningTraces";
 import { cn } from "@/lib/utils";
 
 type TabId = "canonical" | "pending";
@@ -134,6 +135,7 @@ export function SkillsView() {
     queryKey: ["skill-pending", pendingId],
     queryFn: () => getPendingSkill(pendingId!),
     enabled: !!pendingId && tab === "pending",
+    refetchInterval: query => query.state.data?.status === "pending" ? 5000 : false,
   });
 
   useEffect(() => {
@@ -150,6 +152,10 @@ export function SkillsView() {
   const pending = pendingQ.data ?? [];
   const pendingCount = pending.length;
   const pendingDeletion = pendingDetailQ.data?.operation === "delete";
+  const listedCandidate = pending.find(row => row.id === pendingId);
+  const candidateStatus = pendingDetailQ.data?.status ?? listedCandidate?.status;
+  const recordedSource = pendingDetailQ.data?.meta?.source_task_id;
+  const sourceTaskId = typeof recordedSource === "string" ? recordedSource : listedCandidate?.source_task_id;
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -199,6 +205,8 @@ export function SkillsView() {
       setParams({ tab: "pending" });
       qc.invalidateQueries({ queryKey: ["skills"] });
       qc.invalidateQueries({ queryKey: ["skill-pending"] });
+      qc.invalidateQueries({ queryKey: ["skill-links"] });
+      qc.invalidateQueries({ queryKey: ["learning-traces"] });
     },
     onError: (e: Error) => setError(e.message),
   });
@@ -210,6 +218,8 @@ export function SkillsView() {
       setParams({ tab: "pending" });
       qc.invalidateQueries({ queryKey: ["skills"] });
       qc.invalidateQueries({ queryKey: ["skill-pending"] });
+      qc.invalidateQueries({ queryKey: ["skill-links"] });
+      qc.invalidateQueries({ queryKey: ["learning-traces"] });
     },
     onError: (e: Error) => setError(e.message),
   });
@@ -504,6 +514,7 @@ export function SkillsView() {
                 )}
                 {pendingDetailQ.data && (
                   <>
+                    <Badge variant="outline">{t(candidateStatusLabel(candidateStatus))}</Badge>
                     <div className="space-y-1 text-text-mute">
                       <div>
                         gist:{" "}
@@ -513,30 +524,26 @@ export function SkillsView() {
                         target:{" "}
                         <span className="text-cyan">{pendingDetailQ.data.target}</span>
                       </div>
-                      {(() => {
-                        const meta = pending.find((p) => p.id === pendingId);
-                        if (!meta?.source_task_id) return null;
-                        return (
+                      {sourceTaskId && (
                           <div>
                             source task{" "}
                             <Link
-                              to={`/tasks/${meta.source_task_id}`}
+                              to={`/tasks/${encodeURIComponent(sourceTaskId)}`}
                               className="text-cyan underline-offset-2 hover:underline"
                             >
-                              {meta.source_task_id.slice(0, 12)}…
+                              {sourceTaskId.slice(0, 12)}…
                             </Link>
                           </div>
-                        );
-                      })()}
+                      )}
                     </div>
                     <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded border border-border bg-bg-2 p-2 text-[11px] text-text">
                       {pendingDetailQ.data.diff || "(empty diff)"}
                     </pre>
-                    <div className="flex flex-wrap gap-2 pt-2">
+                    {candidateStatus === "pending" && <div className="flex flex-wrap gap-2 pt-2">
                       <Button
                         size="sm"
                         variant={pendingDeletion ? "destructive" : "outline"}
-                        disabled={approveMut.isPending}
+                        disabled={approveMut.isPending || rejectMut.isPending}
                         onClick={() => approveMut.mutate()}
                         className={cn("font-mono text-[10px]", !pendingDeletion && "border-neon/40 text-neon")}
                       >
@@ -544,12 +551,12 @@ export function SkillsView() {
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={rejectMut.isPending}
+                        disabled={approveMut.isPending || rejectMut.isPending}
                         onClick={() => rejectMut.mutate()}
                         className="font-mono text-[10px] border-err/40 text-err"
                       >
                         <X className="mr-1 h-3 w-3" /> {t("拒绝")}</Button>
-                    </div>
+                    </div>}
                   </>
                 )}
               </CardContent>

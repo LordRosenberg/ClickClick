@@ -142,19 +142,22 @@ def mount_human_input(app, *, db, traces, schedule_run):
                     x_hitl_binding: str | None = Header(default=None)):
         check(task_id)
         try:
-            if body.outcome != "cancel_task":
+            if body.outcome != "cancel_task" and not body.requests_pause:
                 from desktop.updates import require_admission
                 require_admission(app.state.settings.data_dir)
             accepted = broker.reply(task_id, body, owner=owner(x_hitl_binding), binding=x_hitl_binding)
         except InputConflict as exc:
             raise conflict(exc) from exc
-        if accepted:
+        status = db.get_task(task_id).status
+        if accepted and body.requests_pause:
+            traces.write(task_id, kind="system", message="task_paused", payload={"event": "task_paused"})
+        elif accepted:
             traces.write(task_id, kind="system", message="Human input received",
                          payload={"event": "human_input_resolved", "interaction_id": body.interaction_id,
                                   "outcome": body.outcome})
             if body.outcome != "cancel_task":
                 background_tasks.add_task(schedule_run, task_id)
-        return {"accepted": accepted, "status": db.get_task(task_id).status.value}
+        return {"accepted": accepted, "status": status.value}
 
     async def tick():
         while True:

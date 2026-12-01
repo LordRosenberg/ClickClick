@@ -51,16 +51,25 @@ function PayloadRow({ payload }: { payload: Record<string, unknown> }) {
   );
 }
 
-export function TraceStream({ taskId }: { taskId: string }) {
+export function TraceStream({ taskId, step, invocationIds = [], running = true }: {
+  taskId: string; step?: number; invocationIds?: string[]; running?: boolean;
+}) {
   const [level, setLevel] = useState<LogLevel | "ALL">("ALL");
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["traces", taskId, level],
     queryFn: () => listTraces(taskId, level === "ALL" ? undefined : level),
-    refetchInterval: 2000,
+    refetchInterval: running ? 2000 : false,
   });
 
-  const traces: TraceEvent[] = data ?? [];
+  const selectedInvocations = new Set(invocationIds);
+  const traces: TraceEvent[] = step === undefined && !selectedInvocations.size ? data ?? [] : (data ?? []).filter(event => {
+    const invocation = event.payload?.invocation_id;
+    if (event.kind.startsWith("agent_") && typeof invocation === "string" && selectedInvocations.size > 0) {
+      return selectedInvocations.has(invocation);
+    }
+    return step !== undefined && event.step_seq === step;
+  });
 
   return (
     <div className="space-y-3 font-mono">
@@ -86,7 +95,8 @@ export function TraceStream({ taskId }: { taskId: string }) {
           {isLoading && (
             <div className="text-text-mute">loading traces…</div>
           )}
-          {!isLoading && traces.length === 0 && (
+          {isError && <div className="text-err" role="alert">Could not load trace events</div>}
+          {!isLoading && !isError && traces.length === 0 && (
             <div className="text-text-mute">— no trace events</div>
           )}
           {traces.map((e, i) => (

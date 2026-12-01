@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
 import { t } from "@/lib/locale";
@@ -23,7 +23,9 @@ export async function humanRequest<T>(path: string, body?: unknown): Promise<T> 
   return response.json();
 }
 
-export function HumanInputInbox({ taskId, onAdjust }: { taskId?: string; onAdjust?: () => void } = {}) {
+export function HumanInputInbox({ taskId, onAdjust, fallback }: {
+  taskId?: string; onAdjust?: () => void; fallback?: ReactNode;
+} = {}) {
   useLocale();
   const location = useLocation();
   const qc = useQueryClient();
@@ -44,7 +46,7 @@ export function HumanInputInbox({ taskId, onAdjust }: { taskId?: string; onAdjus
   }, [current?.interaction_id]);
   useEffect(() => {
     if (taskId) return;
-    const next = interactions.find(item => item.can_answer && location.pathname === `/tasks/${item.task_id}` &&
+    const next = interactions.find(item => item.can_answer && [`/tasks/${item.task_id}`, `/tasks/${item.task_id}/details`].includes(location.pathname) &&
       !seen.current.has(`${item.interaction_id}:${item.owner_version}`));
     if (next && !openId) {
       seen.current.add(`${next.interaction_id}:${next.owner_version}`);
@@ -72,7 +74,7 @@ export function HumanInputInbox({ taskId, onAdjust }: { taskId?: string; onAdjus
     } catch (e) { setError(String(e)); await pending.refetch(); }
     finally { setBusy(false); }
   }
-  if (!interactions.length) return null;
+  if (!interactions.length || (taskId && !current)) return fallback ?? null;
   const Surface = taskId ? "div" : "dialog";
   return <>
     {!taskId && <aside aria-label={t("待回答的问题")} className="human-input mb-4 rounded-xl border border-neon/30 bg-bg-2 p-4">
@@ -110,6 +112,7 @@ export function HumanInputInbox({ taskId, onAdjust }: { taskId?: string; onAdjus
             {current.purpose === "confirmation" ? <><button type="button" className="setup-button setup-button-primary" disabled={busy} onClick={() => submit("confirmed")}>{t("确认这次操作")}</button>
               <button type="button" className="setup-button" disabled={busy} onClick={() => submit("declined")}>{t("不允许")}</button></> :
               <button type="submit" className="setup-button setup-button-primary" disabled={busy || current.questions.some(q => !answers[q.id]?.text.trim())}>{t("提交回答并继续")}</button>}
+            <button type="button" className="setup-button" disabled={busy} onClick={() => submit("pause_task")}>{t("暂停任务")}</button>
             <button type="button" className="setup-button" disabled={busy} onClick={() => submit("unable_to_answer")}>{t("无法回答")}</button>
             <button type="button" className="setup-button" disabled={busy} onClick={() => submit("cancel_task")}>{t("取消任务")}</button>
           </div></form>}
