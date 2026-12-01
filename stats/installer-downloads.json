@@ -74,7 +74,7 @@
     },
     "798681763": {
       "name": "ClickClick-0.3.3-macos-aarch64.zip",
-      "downloads": 1
+      "downloads": 2
     },
     "798681806": {
       "name": "ClickClick-0.3.3-macos-x86_64.zip",
@@ -305,8 +305,8 @@
     },
     {
       "date": "2026-12-01",
-      "downloads": 51
+      "downloads": 52
     }
   ],
-  "sampled_at": "2026-12-01T02:40:52Z"
+  "sampled_at": "2026-12-01T21:36:07Z"
 }
