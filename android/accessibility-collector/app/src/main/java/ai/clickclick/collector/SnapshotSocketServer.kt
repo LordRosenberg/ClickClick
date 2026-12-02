@@ -3,11 +3,15 @@ package ai.clickclick.collector
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.FileDescriptor
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -41,7 +45,9 @@ internal class SnapshotClientDispatcher(
     }
 }
 
-internal class OwnedSnapshotClients<T : Closeable> {
+internal class OwnedSnapshotClients<T : Closeable>(
+    private val closeClient: (T) -> Unit = { it.close() },
+) {
     private val clients = mutableSetOf<T>()
     private var accepting = true
 
@@ -69,7 +75,7 @@ internal class OwnedSnapshotClients<T : Closeable> {
     }
 
     private fun closeQuietly(client: T) {
-        try { client.close() } catch (_: Exception) { }
+        try { closeClient(client) } catch (_: Exception) { }
     }
 }
 
@@ -87,7 +93,9 @@ class SnapshotSocketServer(
         Thread(runnable, "clickclick-a11y-accept").apply { isDaemon = true }
     }
     private val clientDispatcher = SnapshotClientDispatcher()
-    private val clients = OwnedSnapshotClients<LocalSocket>()
+    private val clients = OwnedSnapshotClients<LocalSocket> { client ->
+        shutdownAndClose(client, client.fileDescriptor)
+    }
     private val lifecycleLock = Any()
     @Volatile private var running = false
     @Volatile private var server: LocalServerSocket? = null
@@ -130,21 +138,22 @@ class SnapshotSocketServer(
 
     private fun shutdownTransport(expectedListener: LocalServerSocket? = null) {
         val listener = synchronized(lifecycleLock) {
+            val current = server ?: return
+            if (expectedListener != null && current !== expectedListener) return
             running = false
-            val current = server
-            if (expectedListener == null || current === expectedListener) server = null
+            server = null
             current
         }
-        closeQuietly(listener)
+        shutdownAndClose(listener, listener.fileDescriptor)
         clients.closeAll()
         clientDispatcher.stop()
         acceptExecutor.shutdownNow()
     }
 
     private fun serve(client: LocalSocket) {
-        client.soTimeout = CLIENT_IDLE_TIMEOUT_MS
         var phase = "read_request"
         try {
+            client.soTimeout = CLIENT_IDLE_TIMEOUT_MS
             val input = DataInputStream(client.inputStream)
             val output = DataOutputStream(client.outputStream)
             while (running) {
@@ -209,6 +218,17 @@ class SnapshotSocketServer(
 
     private fun closeQuietly(closeable: Closeable?) {
         try { closeable?.close() } catch (_: Exception) { }
+    }
+
+    private fun shutdownAndClose(socket: Closeable, fd: FileDescriptor?) {
+        try {
+            // Explicitly wake a blocked accept/read before closing its descriptor.
+            if (fd != null) Os.shutdown(fd, OsConstants.SHUT_RDWR)
+        } catch (_: ErrnoException) {
+            // A disconnected peer may already have shut the socket down.
+        } finally {
+            closeQuietly(socket)
+        }
     }
 
     private fun errorResponse(requestId: Long, reason: String): JSONObject =

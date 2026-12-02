@@ -8,6 +8,7 @@ from driver.environment import (
     resolve_collector_apk_path,
 )
 from driver.adb import AdbError
+from driver.collector_release import COLLECTOR_ASSET, COLLECTOR_VERSION
 
 
 def test_merge_component_is_idempotent_and_preserves_existing_order():
@@ -30,7 +31,7 @@ def test_collector_apk_resolution_rejects_stale_debug_build(tmp_path):
 
     resolved = resolve_collector_apk_path(root=tmp_path)
 
-    assert resolved == str(tmp_path / "data/device-apks/clickclick-collector-0.4.5-debug.apk")
+    assert resolved == str(tmp_path / "data" / "device-apks" / COLLECTOR_ASSET)
 
 
 def test_collector_apk_resolution_accepts_matching_debug_build(tmp_path):
@@ -41,7 +42,7 @@ def test_collector_apk_resolution_accepts_matching_debug_build(tmp_path):
     built = output / "app-debug.apk"
     built.write_bytes(b"new")
     (output / "output-metadata.json").write_text(
-        '{"elements":[{"versionName":"0.4.5"}]}', encoding="utf-8",
+        f'{{"elements":[{{"versionName":"{COLLECTOR_VERSION}"}}]}}', encoding="utf-8",
     )
 
     assert resolve_collector_apk_path(root=tmp_path) == str(built)
@@ -96,11 +97,19 @@ async def test_initialization_preserves_services_and_does_not_select_ime(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("old_version, digest, expected_installs", [("0.2.0", None, 1), ("0.4.5", None, 1), ("0.4.5", "different", 1), ("0.4.5", "same", 0)])
+@pytest.mark.parametrize(
+    "old_version, digest, expected_installs",
+    [
+        ("0.2.0", None, 1),
+        (COLLECTOR_VERSION, None, 1),
+        (COLLECTOR_VERSION, "different", 1),
+        (COLLECTOR_VERSION, "same", 0),
+    ],
+)
 async def test_initialization_upgrades_mismatched_collector_apk(tmp_path, monkeypatch, old_version, digest, expected_installs):
     apk = tmp_path / "collector.apk"
     apk.write_bytes(b"apk")
-    versions = iter([old_version, "0.4.5"])
+    versions = iter([old_version, COLLECTOR_VERSION])
     from driver.collector_release import file_sha256
     monkeypatch.setattr("driver.environment.adb.package_apk_sha256_async", _return(file_sha256(apk) if digest == "same" else digest))
     installed = []
@@ -131,7 +140,7 @@ async def test_initialization_upgrades_mismatched_collector_apk(tmp_path, monkey
 
     assert installed == [apk] * expected_installs
     assert result["steps"]["collector_apk"]["status"] == "ready"
-    assert result["steps"]["collector_apk"]["installed_version"] == "0.4.5"
+    assert result["steps"]["collector_apk"]["installed_version"] == COLLECTOR_VERSION
 
 
 @pytest.mark.asyncio
@@ -140,7 +149,7 @@ async def test_initialization_recovers_from_collector_signature_mismatch(
 ):
     apk = tmp_path / "collector.apk"
     apk.write_bytes(b"apk")
-    versions = iter(["0.2.0", "0.4.5"])
+    versions = iter(["0.2.0", COLLECTOR_VERSION])
     installs: list[object] = []
     uninstalls: list[str] = []
     settings = {("secure", "enabled_accessibility_services"): ""}
@@ -179,7 +188,7 @@ async def test_initialization_recovers_from_collector_signature_mismatch(
     assert result["steps"]["collector_apk"] == {
         "status": "ready",
         "reason": "",
-        "installed_version": "0.4.5",
+        "installed_version": COLLECTOR_VERSION,
         "signature_reinstalled": True,
     }
 
@@ -272,7 +281,7 @@ def _return(value):
 
 async def _package_version(_serial, package):
     if package in {"ai.clickclick.collector", "com.android.adbkeyboard"}:
-        return "0.4.5" if package == "ai.clickclick.collector" else "0.1.0"
+        return COLLECTOR_VERSION if package == "ai.clickclick.collector" else "0.1.0"
     return None
 
 

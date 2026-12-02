@@ -96,6 +96,30 @@ class SnapshotClientDispatcherTest {
     }
 
     @Test
+    fun shutdownUsesTheTransportCloserForOwnedAndLateConnections() {
+        val interrupted = mutableListOf<RecordingCloseable>()
+        val clients = OwnedSnapshotClients<RecordingCloseable> { client ->
+            interrupted.add(client)
+            client.close()
+        }
+        val completed = RecordingCloseable()
+        val blocked = RecordingCloseable()
+        val late = RecordingCloseable()
+        assertTrue(clients.addOrClose(completed))
+        assertTrue(clients.addOrClose(blocked))
+        assertTrue(clients.remove(completed))
+
+        clients.closeAll()
+        clients.closeAll()
+        assertFalse(clients.addOrClose(late))
+
+        assertEquals(listOf(blocked, late), interrupted)
+        assertEquals(0, completed.closeCount.get())
+        assertEquals(1, blocked.closeCount.get())
+        assertEquals(1, late.closeCount.get())
+    }
+
+    @Test
     fun concurrentAddAndShutdownClosesEveryClientExactlyOnce() {
         val clients = OwnedSnapshotClients<RecordingCloseable>()
         val candidates = (1..256).map { RecordingCloseable() }
