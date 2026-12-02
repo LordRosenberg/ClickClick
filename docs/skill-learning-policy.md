@@ -22,7 +22,7 @@ The background run uses the configured learning request and time limits and zero
 
 ## Explicit Skills self-learning
 
-Open **Skills self-learning** on a finished task and approve the model and test-device budgets. The Console sends `POST /api/tasks/{task_id}/learn` with this request.
+Open **Skills self-learning** on a finished task and approve the model budget and operations on the selected device. The Console calls `POST /api/tasks/{task_id}/learn`. This example selects dedicated emulator regression.
 
 ```json
 {
@@ -39,7 +39,9 @@ Ranges are 12–64 calls, 1–100 actions and 30–1800 seconds; defaults are 24
 
 Configure a dedicated test emulator and separate ADB server with `CLICKCLICK_SKILL_LOOP_FIXTURE_JSON` for paired runs. The worker can use verified recovery evidence linked to the original recording. It selects an independently reviewed App-scoped addition or revision, reuses verified cases when available, and records and verifies a setup script when the required case is missing. Paired trials hold the App build, restored fixture and task conditions fixed. The report binds the exact candidate, baseline library and delivered Skill guidance. After the publication checks, an eligible low-impact change to one App workflow can publish automatically. A verified high-impact change awaits approval. Missing or failing evidence leaves the active version in place. [Skills self-learning design](skill-evolution.md) · [GUI script design](gui-script-design.md)
 
-API callers that omit `run_regression` or send `false` use the legacy manually initiated research path. That path still uses the task-conditioned Learner and independent Reviewer, with device exclusion, cancellation, environment-change records and cleanup. Eligible results enter the local pending queue for approval. Both paths enforce the evidence and version bindings required by each claim.
+The Console selects **Learn on the original device** by default and sends `run_regression: false`. API callers can also omit the field. This path uses the task-conditioned Learner and independent Reviewer, with exclusive device access, cancellation, environment-change records and cleanup. Eligible results enter the local pending queue for approval. Both paths enforce the evidence and version bindings required by each claim.
+
+The personal learning request grants access to the original task target or to the dedicated regression emulator according to the selected route. Script recovery can supply a verified learning hint. A draft trial or a successful takeover does not grant publication authority. Automatic publication requires an exact candidate that passed paired regression and impact checks. The workflow build audit, snapshot regression and automatic publication loop currently cover Android.
 
 ## Operator-side workflow
 

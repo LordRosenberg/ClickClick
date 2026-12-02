@@ -7,7 +7,9 @@ import json
 import time
 import uuid
 
-from shared.recovery_context import DurableDriver, ExecutionContext, current_execution
+from shared.recovery_context import (
+    DurableDriver, ExecutionContext, current_execution, ios_session_parameters, is_ios_recovery_binding,
+)
 from shared.recovery_store import RECOVERING, TERMINAL, RecoveryConflict, RecoveryStore, StaleOwner
 from shared.schemas import AgentState, TaskStatus
 
@@ -66,6 +68,8 @@ async def isolate(driver, journal, owner, *, timeout=5):
             raise RecoveryConflict("driver_recovery_capability_unavailable") from exc
         if capabilities.get("protocol_version") != 1:
             raise RecoveryConflict("driver_recovery_unsupported")
+        if is_ios_recovery_binding(owner.device_key) and capabilities.get("ios_session_fencing") is not True:
+            raise RecoveryConflict("driver_ios_session_fencing_unavailable")
         return await remote(owner.device_key, owner.device_fence, owner.task_id, owner.epoch, timeout=timeout)
     return await journal.fence(owner.device_key, owner.device_fence, owner.task_id, owner.epoch, timeout=timeout)
 
@@ -152,6 +156,7 @@ class RecoveryCoordinator:
         self.store = RecoveryStore(orch.db,orch.artifacts)
         self._locks = {}
         self._recovering = set()
+        self._ios_release_tasks = {}
 
     async def safety_cleanup(self,live_tasks):
         """Terminal/manual/disabled work still releases surviving input chains."""
@@ -186,11 +191,17 @@ class RecoveryCoordinator:
             result = await isolate(driver,journal_for(self.orch),owner)
             if not result.get("quiescent"):
                 return
+            if is_ios_recovery_binding(owner.device_key):
+                await self._release_ios_session(driver, owner)
             closer = getattr(driver,"close_execution",None)
             if closer:
                 await closer(owner.device_key,task_id,owner.epoch)
             else:
                 journal_for(self.orch).close_task(owner.device_key,task_id,owner.epoch)
+            if meta["status"] in TERMINAL:
+                finish = getattr(self.orch, "finish_native_desktop_task", None)
+                if finish:
+                    await finish(task_id)
             with db.transaction():
                 db._conn.execute("UPDATE device_runtime SET task_id=NULL,epoch=NULL,quarantine=0 "
                                  "WHERE device_key=? AND last_token=?",(device["device_key"],fence))
@@ -214,6 +225,54 @@ class RecoveryCoordinator:
                 return await self._recover(task_id,explicit=explicit)
             finally:
                 self._recovering.discard(task_id)
+
+    async def _release_ios_session(self, driver, owner):
+        task_id = owner.task_id
+        release = self._ios_release_tasks.get(task_id)
+        if release is None:
+            release = asyncio.create_task(driver.end_task_session(task_id, **ios_session_parameters(driver, owner)))
+            self._ios_release_tasks[task_id] = release
+        try:
+            status = await asyncio.wait_for(asyncio.shield(release), 5)
+        except (OSError, RuntimeError, TimeoutError) as exc:
+            raise RecoveryConflict("ios_recovery_session_release_failed") from exc
+        finally:
+            if release.done():
+                self._ios_release_tasks.pop(task_id, None)
+        if not isinstance(status, dict) or status.get("status") != "released":
+            raise RecoveryConflict("ios_recovery_session_release_failed")
+
+    async def _observe_for_recovery(self, driver, owner, ios_serial):
+        from agent.action_observation import ActionObservationTransaction
+
+        transaction = ActionObservationTransaction(driver, self.orch.observation_builder)
+        if not ios_serial:
+            observation_session = getattr(driver, "recovery_observation_session", None)
+            if observation_session is not None and getattr(driver, "rebind_task_session_on_recovery", False):
+                self.store.check(owner)
+                async with observation_session(
+                    owner.task_id, assert_owner=lambda: self.store.check(owner, allow_stopped=True),
+                ):
+                    self.store.check(owner)
+                    return await transaction.observe_current(source="recovery_current", attach_image=True)
+            return await transaction.observe_current(source="recovery_current", attach_image=True)
+
+        # The caller has fenced the old task. Prepare only a temporary device
+        # session so a task cancelled while queued cannot retain a WDA lease.
+        if owner.task_id in self._ios_release_tasks:
+            await self._release_ios_session(driver, owner)
+        try:
+            session = await driver.begin_task_session(owner.task_id, **ios_session_parameters(driver, owner))
+        except (OSError, RuntimeError, TimeoutError) as exc:
+            raise RecoveryConflict("ios_recovery_session_unavailable") from exc
+        if not isinstance(session, dict) or session.get("status") != "ready":
+            raise RecoveryConflict("ios_recovery_session_unavailable")
+        try:
+            if session.get("serial") != ios_serial:
+                raise RecoveryConflict("device_identity_mismatch")
+            return await transaction.observe_current(source="recovery_current", attach_image=True)
+        finally:
+            await self._release_ios_session(driver, owner)
 
     async def _recover(self, task_id, *, explicit):
         db,store = self.orch.db,self.store
@@ -240,17 +299,33 @@ class RecoveryCoordinator:
         # New resource availability may unlock one bounded check after the burst.
         resource_fact = "available"
         driver = None
+        binding = (meta["device_serial"] or "").split("/", 1)[-1]
+        ios_serial = binding if binding.startswith("ios:") else ""
         try:
             driver = await asyncio.to_thread(self.orch._resolve_driver,meta["device_serial"])
             health = getattr(driver,"health",None)
             if health:
                 status=await asyncio.wait_for(health(),5)
-                if not status.get("ok",False):
+                if ios_serial:
+                    if status.get("platform") != "ios" or status.get("serial") != ios_serial:
+                        resource_fact = "identity_mismatch"
+                    elif not status.get("ok", False) and not (
+                        status.get("status") == "start_required"
+                        and status.get("managed_runtime_configured") is True
+                        and status.get("usb_connected") is True
+                    ):
+                        resource_fact = "unavailable"
+                elif not status.get("ok",False):
                     resource_fact = "unavailable"
                 elif (meta["device_serial"] and status.get("serial")
                       and status["serial"] not in {meta["device_serial"],meta["device_serial"].split("/",1)[-1]}):
                     resource_fact = "identity_mismatch"
+            elif ios_serial:
+                resource_fact = "unavailable"
         except Exception:
+            resource_fact = "unavailable"
+        pending_close = self._ios_release_tasks.get(task_id)
+        if ios_serial and pending_close is not None and not pending_close.done():
             resource_fact = "unavailable"
         repair_changed=config_changed and projection.get("reason") in {"model_authorization_unavailable","model_configuration_unavailable","model_quota_unavailable"}
         if not explicit and not repair_changed and attempt >= self.settings.task_recovery_max_auto_attempts and projection.get("resource_fact") == resource_fact:
@@ -286,8 +361,12 @@ class RecoveryCoordinator:
                 isolated = await isolate(driver,journal_for(self.orch),owner)
                 if not isolated.get("quiescent"):
                     raise RecoveryConflict(isolated.get("reason","old_input_chain_live"))
-                store.quiescent(owner,isolated["generation"])
+                if not ios_serial:
+                    store.quiescent(owner,isolated["generation"])
                 store.event(task_id,"validating_state")
+                desktop = getattr(getattr(self.orch, "desktop_tools", None), "execution", None)
+                if getattr(desktop, "native_workspace", False) and desktop.device_id == meta["device_serial"]:
+                    await desktop.validate_resume(task_id)
                 current = db.get_task(task_id).state
                 if not meta["active_manifest_id"] or self.orch.artifacts is None:
                     raise RecoveryConflict("required_manifest_unavailable")
@@ -304,14 +383,27 @@ class RecoveryCoordinator:
                 for operation in pending:
                     if operation["result_json"]:
                         continue
-                    query = getattr(driver,"get_operation",None)
+                    desktop = getattr(getattr(self.orch, "desktop_tools", None), "execution", None)
+                    if operation["kind"] == "external_tool" and getattr(desktop, "supports_task_recovery", False):
+                        query = lambda operation_id: desktop.get_operation(task_id, operation_id)
+                    else:
+                        query = getattr(driver,"get_operation",None)
                     try:
                         receipt = await asyncio.wait_for(query(operation["operation_id"]),2) if query else journal_for(self.orch).get(operation["operation_id"])
                     except Exception:
                         receipt = None  # Historical lookup failure is unknown, not a new write barrier.
                     store.check(owner,allow_stopped=True)
                     if isinstance(receipt,dict) and receipt.get("result"):
-                        store.receipt(operation["operation_id"],receipt["result"],generation=receipt.get("generation","local"))
+                        result = receipt["result"]
+                        detail = result.get("detail") or {}
+                        if detail.get("execution_result") == "unknown":
+                            store.record_unknown(operation["operation_id"], evidence={
+                                "status": "unknown_from_driver",
+                                "generation": receipt.get("generation", "local"),
+                                "subactions": detail.get("phases") or receipt.get("subactions", []),
+                            })
+                        else:
+                            store.receipt(operation["operation_id"],result,generation=receipt.get("generation","local"))
                     else:
                         store.record_unknown(operation["operation_id"],evidence=receipt)
                 store.event(task_id,"recording_results")
@@ -349,9 +441,7 @@ class RecoveryCoordinator:
                 else:
                     store.event(task_id,"refreshing_device")
                     if not state.revisable.limits.expired():
-                        from agent.action_observation import ActionObservationTransaction
-                        package = await ActionObservationTransaction(driver,self.orch.observation_builder).observe_current(
-                            source="recovery_current",attach_image=True)
+                        package = await self._observe_for_recovery(driver, owner, ios_serial)
                         store.check(owner,allow_stopped=True)
                         if not package.accepted:
                             raise RecoveryConflict("current_observation_unavailable")
@@ -361,9 +451,14 @@ class RecoveryCoordinator:
                         state.recovery["current_observation_id"] = package.observation_id
                         from agent.revisable.store import TaskStore
                         TaskStore(db,self.orch.artifacts,task_id).observe(package,state)
-                        if not hasattr(self.orch,"_recovery_packages"):
-                            self.orch._recovery_packages = {}
-                        self.orch._recovery_packages[task_id] = package
+                        # Rebinding drivers must capture again under the new worker's session.
+                        if not ios_serial and not (
+                            getattr(driver, "recovery_observation_session", None)
+                            and getattr(driver, "rebind_task_session_on_recovery", False)
+                        ):
+                            if not hasattr(self.orch,"_recovery_packages"):
+                                self.orch._recovery_packages = {}
+                            self.orch._recovery_packages[task_id] = package
                     # Control intent is re-read after asynchronous evidence work.
                     latest = store.metadata(task_id)
                     if latest["desired_state"] != "run" or latest["control_revision"] != meta["control_revision"]:
@@ -374,6 +469,8 @@ class RecoveryCoordinator:
                     store.publish_manifest(task_id,state=state)
                     store.event(task_id,"ready",reason=None,next_retry_at=0,
                                 unknown_operations=[item["previous_operation_id"] for item in state.recovery["operations"] if item["execution_result"]=="unknown"])
+                    if ios_serial:
+                        store.quiescent(owner, isolated["generation"])
                 return {"task_id":task_id,"status":target.value,"accepted":True}
         except StaleOwner:
             return {"task_id":task_id,"status":db.get_task(task_id).status.value,"accepted":False,

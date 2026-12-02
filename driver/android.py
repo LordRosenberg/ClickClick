@@ -1444,6 +1444,11 @@ class AndroidDriver:
 
     async def act(self, action: Action) -> ActionResult:
         """Dispatch one action; effect confirmation belongs to the transaction."""
+        if (
+            action.type in {"right_click", "hover"} or action.modifiers
+            or action.scroll_steps is not None or action.waypoints is not None or action.detail_tile is not None
+        ):
+            return ActionResult(success=False, message="unsupported Android action fields")
         try:
             boundary = None
             boundary_snapshotted = False
@@ -1701,6 +1706,8 @@ class AndroidDriver:
             )
         if atype in ("key", "back", "home"):
             key = action.key or atype
+            if atype == "key" and key not in _KEYCODES:
+                return ActionResult(success=False, message=f"unsupported Android key: {key}")
             keycode = _KEYCODES.get(key, key)
             # Long-press intent: duration_ms >= 500ms triggers `--longpress`
             # keyevent (e.g., long-press delete to clear text). A normal key
@@ -1746,75 +1753,16 @@ class AndroidDriver:
         return ActionResult(success=False, message=f"unknown action type: {atype}")
 
     def _resolve_xy(self, action: Action) -> tuple[float | None, float | None]:
-        """Resolve a tap/long_press action to screen coordinates by index or explicit x/y."""
-        if action.x is not None and action.y is not None:
-            return action.x, action.y
-        if action.index is None:
-            return None, None
-        ui = self._last_ui
-        if ui is None:
-            return None, None
-        el = next((e for e in ui.elements if e.index == action.index), None)
-        if not el or len(el.bounds) != 4:
-            return None, None
-        x1, y1, x2, y2 = el.bounds
-        return (x1 + x2) / 2, (y1 + y2) / 2
+        from driver.mobile import resolve_xy
+        return resolve_xy(action, self._last_ui)
 
     def _scroll_viewport(self) -> tuple[int, int] | None:
-        geometry = self._last_frame_geometry
-        if geometry is not None:
-            width = int(getattr(geometry, "device_width", 0) or 0)
-            height = int(getattr(geometry, "device_height", 0) or 0)
-            if width > 0 and height > 0:
-                return width, height
-            if isinstance(geometry, (list, tuple)) and len(geometry) == 2:
-                width, height = int(geometry[0]), int(geometry[1])
-                if width > 0 and height > 0:
-                    return width, height
+        from driver.mobile import viewport
+        return viewport(self._last_frame_geometry, self._last_ui)
 
-        candidates: list[tuple[int, int, int]] = []
-        if self._last_ui is not None:
-            for element in self._last_ui.semantic_tree:
-                if element.depth > 1 and not element.window_wrapper:
-                    continue
-                if len(element.bounds) != 4:
-                    continue
-                x1, y1, x2, y2 = (int(value) for value in element.bounds)
-                width, height = x2 - x1, y2 - y1
-                if width > 0 and height > 0:
-                    candidates.append((width * height, width, height))
-        if not candidates:
-            return None
-        _area, width, height = max(candidates)
-        return width, height
-
-    def _scroll_coords(
-        self, direction: str,
-    ) -> tuple[float, float, float, float] | None:
-        """Compute screen-relative swipe endpoints for a discrete scroll.
-
-        `direction` is content/viewport destination (down reveals content
-        below), translated to the opposite finger gesture. Exact capture
-        geometry is authoritative. A positive application/window root is a
-        fallback; unknown geometry never produces a blind swipe.
-        """
-        viewport = self._scroll_viewport()
-        if viewport is None:
-            return None
-        w, h = viewport
-        cx, cy = w / 2, h / 2
-        delta = min(w, h) * 0.4  # 40% of the short side
-        if direction == "up":
-            # Reveal content above → finger down.
-            return cx, cy - delta / 2, cx, cy + delta / 2
-        if direction == "down":
-            # Reveal content below → finger up.
-            return cx, cy + delta / 2, cx, cy - delta / 2
-        if direction == "left":
-            # Reveal content to the left → finger right.
-            return cx - delta / 2, cy, cx + delta / 2, cy
-        # right: reveal content to the right → finger left.
-        return cx + delta / 2, cy, cx - delta / 2, cy
+    def _scroll_coords(self, direction: str):
+        from driver.mobile import scroll_coords
+        return scroll_coords(direction, self._scroll_viewport())
 
     async def _resolve_app_name(self, app: str) -> str | None:
         """Resolve a launch target to a package name via the two-stage resolver.

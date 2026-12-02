@@ -294,6 +294,7 @@ async def _execute_replay(execution, script, *, settings, parameters, fixture, a
         takeover_seconds=takeover_seconds, checkpoint=checkpoint,
         on_observation=capture, on_action=evidence.action, asset_root=asset_root, ocr=ocr,
         before_dispatch=replay_dispatch_meter(budget), cancelled=cancelled,
+        allow_launch_from_current_app=fixture is None and options.get("allow_launch_from_current_app") is True,
     )
 
 

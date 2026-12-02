@@ -230,10 +230,10 @@ function SubmitForm() {
   );
   const modelOptions = catalog.data?.models ?? NO_MODELS;
 
-  // Pre-select the sole online free device.
+  // Desktop targets always require an explicit selection.
   useEffect(() => {
-    if (selectable.length === 1) {
-      setSelected([selectable[0].key]);
+    if (selectable.length === 1 && !selectable[0].key.startsWith("desktop:")) {
+      setSelected((current) => current.some((key) => key.startsWith("desktop:")) ? current : [selectable[0].key]);
     }
   }, [selectable]);
 
@@ -451,7 +451,7 @@ function SubmitForm() {
             )}
             {!devices.isLoading && online.length === 0 && (
               <div className="font-mono text-[10px] text-err">
-                no online devices — connect a phone via adb
+                {t("没有在线设备，请连接手机或配置本机桌面窗口。")}
               </div>
             )}
             <div className="max-h-40 space-y-1 overflow-auto rounded border border-border bg-bg-2 p-2">

@@ -63,10 +63,11 @@ def _draft(destination: Path, *, wrapped: bool = False) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("historical", [False, True])
-async def test_unverified_recording_is_saved_without_automatic_device_replay(runtime, monkeypatch, historical):
+@pytest.mark.parametrize("previous_status", [None, "blocked", "draft"])
+async def test_unverified_recording_is_saved_without_automatic_device_replay(runtime, monkeypatch, previous_status):
     db, artifacts, settings = runtime
     task = _new_task(db)
+    calls = []
 
     class Verification:
         async def verify(self, *args):
@@ -74,22 +75,29 @@ async def test_unverified_recording_is_saved_without_automatic_device_replay(run
 
     async def author(task, *, destination, budget, **kwargs):
         assert budget.max_actions == 0
+        assert kwargs.get("review_feedback") == ("The result check depends on a specific note." if previous_status == "blocked" else None)
+        calls.append(task.id)
         _draft(destination)
-        return {"status": "candidate", "defer_verification": not historical}
+        return {"status": "candidate", "defer_verification": previous_status is None}
 
     monkeypatch.setattr(generation, "_author", author)
     jobs = generation.ScriptGenerationJobs(db, artifacts, settings, verification=Verification())
     assert jobs.request(task.id)
     db.update_task(task.id, status=TaskStatus.SUCCEEDED)
     try:
-        if historical:
-            jobs._write(task.id, "blocked", reason="source_requires_unreplayed_user_interaction")
+        if previous_status == "blocked":
+            jobs._write(task.id, "blocked", reason="script_reviewer_rejected",
+                        review={"decision": "reject", "reason": "The result check depends on a specific note."})
+        if previous_status == "draft":
+            jobs._write(task.id, "draft", draft_only=True, replay_required=True, script_hash="old")
+        if previous_status is not None:
             assert jobs.regenerate_draft(task.id)
             assert jobs.regenerate_draft(task.id)
         else:
             assert jobs.enqueue(task.id)
         record = await _finish(jobs, task.id)
         assert record["status"] == "draft" and record["draft_only"] and record["replay_required"]
+        assert record["script_hash"] != "old" and calls == [task.id]
     finally:
         await jobs.close()
 

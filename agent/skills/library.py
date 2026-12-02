@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Literal
+from typing import Any, Collection, Iterable, Literal
 
 import yaml
 
@@ -19,9 +19,9 @@ RuleCategory = Literal["constraint", "hint", "fallback", "anti_pattern"]
 SkillKind = Literal["generic", "app_core", "workflow", "candidate"]
 InterfaceScope = Literal["generic", "app", "system"]
 VerifiedActionTemplate = Literal["tap_capture_key", "tap_then_key"]
-# Exact known system components, not a package-prefix heuristic. App-owned
-# content (including Chrome pages) is shared even when an OEM preinstalls it.
-SYSTEM_INTERFACE_APPS = frozenset({
+# Recognize existing Android system Skill IDs even in older frontmatter.
+# New system Skills use explicit interface_scope and device_profiles.
+_LEGACY_ANDROID_SYSTEM_APP_IDS = frozenset({
     "com.android.settings", "com.android.camera2", "com.android.deskclock",
     "com.google.android.deskclock", "com.android.documentsui",
     "com.google.android.documentsui",
@@ -30,13 +30,14 @@ SYSTEM_INTERFACE_APPS = frozenset({
 
 def _interface_scope(frontmatter: dict[str, Any], app: str | None) -> InterfaceScope:
     value = frontmatter.get("interface_scope")
+    legacy_system_app = app in _LEGACY_ANDROID_SYSTEM_APP_IDS
     if value is None:
-        value = "system" if app in SYSTEM_INTERFACE_APPS else "app" if app else "generic"
+        value = "system" if legacy_system_app else "app" if app else "generic"
     if not isinstance(value, str) or value not in {"generic", "app", "system"}:
         raise ValueError("interface_scope must be generic, app or system")
     if value == "app" and not app:
         raise ValueError("app interface_scope requires an app package")
-    if app in SYSTEM_INTERFACE_APPS and value != "system":
+    if legacy_system_app and value != "system":
         raise ValueError("known system interfaces require system interface_scope")
     return value
 
@@ -76,6 +77,16 @@ class VerifiedAction:
     purpose: str
     delay_ms: int = 0
 
+    def supports_device(self, actions: Collection[str] | None, keys: Collection[str] = ()) -> bool:
+        """Check both primitives of a verified recipe on a bound device."""
+        if actions is None:
+            return True  # Legacy drivers use the existing closed recipe registry.
+        if not {"skill_authorized_action", "tap_xy"}.issubset(actions):
+            return False
+        if self.key == "back":
+            return "back" in actions
+        return "key" in actions and self.key in keys
+
 
 class SkillConflictError(ValueError):
     """Raised when a skill name/id already exists (HTTP 409)."""
@@ -113,7 +124,7 @@ class SkillPack:
         return self.name
 
     def scope_key(self) -> str:
-        """Side-store / allow-dir key: ``generic`` or ``apps/<pkg>``."""
+        """Side-store / allow-dir key: ``generic`` or ``apps/<app-id>``."""
         if self.app:
             return f"apps/{self.app}"
         try:
@@ -574,7 +585,7 @@ class SkillLibrary:
             if pack.kind == "app_core" and _section_body(pack.body, "Procedure"):
                 errors.append(f"{path}: app_core must move task procedures into workflows")
             if pack.kind == "app_core" and pack.app:
-                # Device-bound variants share a package, but must never be
+                # Device-bound variants share an app ID, but must never be
                 # active together. Runtime profile filtering already selects
                 # the matching core; do not broaden another system's content.
                 previous_cores = app_cores.setdefault(pack.app, [])
@@ -610,8 +621,8 @@ class SkillLibrary:
                 return pack
         return None
 
-    def packages_with_skills(self) -> set[str]:
-        """Package names that have at least one non-draft skill under ``apps/<pkg>/``."""
+    def app_ids_with_skills(self) -> set[str]:
+        """App IDs that have at least one active app skill."""
         found: set[str] = set()
         for pack in self.load_all():
             rel = self._rel(pack)
@@ -621,6 +632,10 @@ class SkillLibrary:
             elif pack.app:
                 found.add(pack.app)
         return found
+
+    def packages_with_skills(self) -> set[str]:
+        """Compatibility alias for callers using Android package terminology."""
+        return self.app_ids_with_skills()
 
     def list_scoped(
         self,
@@ -680,7 +695,7 @@ class SkillLibrary:
         return hits
 
     def app_workflows(self, app: str) -> list[SkillPack]:
-        """Return every active workflow owned by one exact package."""
+        """Return every active workflow owned by one exact app ID."""
         exact_app = (app or "").strip()
         return sorted(
             (
@@ -700,7 +715,7 @@ class SkillLibrary:
         """
         return list(dict.fromkeys([
             *(app.strip() for app in preferred if app.strip()),
-            *sorted(self.packages_with_skills()),
+            *sorted(self.app_ids_with_skills()),
         ]))
 
     def workflow_catalog(self, apps: Iterable[str]) -> list[dict[str, str]]:
@@ -708,17 +723,17 @@ class SkillLibrary:
         cards: list[dict[str, str]] = []
         seen: set[str] = set()
         for app in apps:
-            package = (app or "").strip()
-            if not package or package in seen:
+            app_id = (app or "").strip()
+            if not app_id or app_id in seen:
                 continue
-            seen.add(package)
-            for workflow in self.app_workflows(package):
+            seen.add(app_id)
+            for workflow in self.app_workflows(app_id):
                 description = " ".join(workflow.description.split())
                 if len(description) > 96:
                     description = description[:93] + "..."
                 cards.append({
                     "id": workflow.id,
-                    "app": package,
+                    "app": app_id,
                     "capability": workflow.capability,
                     "description": description,
                 })
@@ -868,7 +883,6 @@ class SkillLibrary:
         dest = self._canonical_dest(sid, app, kind)
         if dest.exists():
             raise SkillConflictError(f"destination occupied: {dest}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
         text = serialize_skill_markdown(
             name=sid,
             description=description,
@@ -886,6 +900,7 @@ class SkillLibrary:
             },
         )
         pack = parse_skill_markdown(text, path=dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
         return pack
 

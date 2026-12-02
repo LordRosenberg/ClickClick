@@ -33,7 +33,7 @@ def main() -> None:
     """Start the Driver HTTP RPC server (local multi-device hub)."""
     default_host, default_port = _default_listen_addr()
     parser = argparse.ArgumentParser(description="ClickClick Device Driver")
-    parser.add_argument("--platform", default="android", choices=["android", "windows", "ios"])
+    parser.add_argument("--platform", default="android", choices=["android", "windows", "macos", "linux", "ios"])
     parser.add_argument("--host", default=default_host)
     parser.add_argument("--port", type=int, default=default_port)
     args = parser.parse_args()
@@ -41,10 +41,18 @@ def main() -> None:
     settings = get_settings()
     # force_local: CLICKCLICK_DRIVER_URL only configures listen address here;
     # the hub always talks to ADB/fixture on this host.
-    if args.platform != "android" and not settings.use_fixture_driver:
-        raise SystemExit(
-            f"multi-device driver hub currently supports android/fixture; got {args.platform}"
-        )
+    from driver.desktop_target import DESKTOP_LABELS, desktop_host_platform
+
+    if settings.desktop_export_enabled:
+        if (
+            args.host not in {"127.0.0.1", "::1", "localhost"}
+            or not settings.desktop_device_id
+            or args.platform not in {"android", desktop_host_platform()}
+        ):
+            raise SystemExit("Desktop export requires a loopback listener and an enrolled desktop identity")
+    elif args.platform in DESKTOP_LABELS and not settings.use_fixture_driver:
+        raise SystemExit("Desktop export must be explicitly enabled")
+    settings = settings.model_copy(update={"platform": args.platform})
     pool = DriverPool(settings, force_local=True)
     app = create_driver_app(pool=pool)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

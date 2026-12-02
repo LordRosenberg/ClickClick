@@ -117,7 +117,29 @@ class Settings(BaseSettings):
     # Device topology. Empty driver_url(s) means local, in-process ADB.
     driver_url: str = ""
     driver_urls_json: str = ""
+    driver_include_local: bool = False
     platform: str = "android"
+    ios_enabled: bool = True
+    ios_go_ios_path: str = ""
+    # Explicit per-UDID endpoints prevent accidentally routing two phones to one WDA.
+    ios_wda_urls_json: str = ""
+    ios_mjpeg_urls_json: str = ""
+    ios_wda_bundle_id: str = ""
+    ios_wda_runner_id: str = ""
+    ios_wda_xctest: str = ""
+    desktop_control_enabled: bool = False
+    desktop_device_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,64}$")
+    desktop_export_enabled: bool = False
+    desktop_cua_path: str = ""
+    desktop_cua_app: str = ""
+    desktop_cua_title: str = ""
+    desktop_scope: Literal["window", "display"] = "window"
+    desktop_execution_enabled: bool = True
+    desktop_execution_roots: list[Path] = Field(default_factory=list)
+    desktop_target_app: str = ""
+    desktop_target_title: str = ""
+    desktop_focus_wait_s: float = Field(default=8.0, ge=0, le=20)
+    desktop_macos_helper_path: str = ""
     use_fixture_driver: bool = False
 
     # Model routing and credentials.
@@ -255,7 +277,7 @@ class Settings(BaseSettings):
         seen_urls: set[str] = set()
         seen_ids: set[str] = set()
 
-        def _add(hub_id: str, url: str) -> None:
+        def _add(hub_id: str, url: str, desktop_id: str = "") -> None:
             hub_id = (hub_id or "").strip()
             url = (url or "").strip().rstrip("/")
             if not hub_id or not url:
@@ -264,13 +286,18 @@ class Settings(BaseSettings):
                 return
             seen_urls.add(url)
             seen_ids.add(hub_id)
-            hubs.append({"id": hub_id, "url": url})
+            entry = {"id": hub_id, "url": url}
+            if desktop_id:
+                entry["desktop_id"] = desktop_id
+            hubs.append(entry)
 
         data = _parse_json_container(self.driver_urls_json, list) or []
         for item in data:
             if not isinstance(item, dict):
                 continue
-            _add(str(item.get("id", "")), str(item.get("url", "")))
+            desktop_id = item.get("desktop_id")
+            _add(str(item.get("id", "")), str(item.get("url", "")),
+                 desktop_id if isinstance(desktop_id, str) else "")
 
         if self.driver_url:
             _add("default", self.driver_url)

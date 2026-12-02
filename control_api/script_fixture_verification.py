@@ -67,7 +67,7 @@ class ScriptFixtureVerification:
         )
         script = {}
         provenance = {}
-        review = {}
+        review = generation.get("review") if generation.get("reason") == "script_reviewer_rejected" else {}
         bundle_ref = generation.get("bundle_ref")
         if bundle_ref:
             from shared.artifacts import ArtifactStore
@@ -88,7 +88,7 @@ class ScriptFixtureVerification:
             result["manual_replay"] = {"script_hash": generation["script_hash"],
                                        "parameters": script.get("parameters") or {}}
         if isinstance(review, dict) and isinstance(review.get("reason"), str):
-            result["review"] = redact_value({key: review.get(key) for key in ("decision", "reason")})
+            result["review"] = redact_value({key: review.get(key) for key in ("decision", "reason")}, max_string=1500)
         if not isinstance(run_id, str) or len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
             return result
         run = (self.root / run_id / "verification").resolve()

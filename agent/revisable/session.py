@@ -10,9 +10,10 @@ from agent.revisable.tools import (
     WriteNote,
     register_memory_tools,
     save_note,
+    submitted_note_error,
     tool_schema,
 )
-from agent.session import AgentSession, executor_action_variants_schema
+from agent.session import AgentSession, ExecutorActionCapabilities, executor_action_variants_schema
 from agent.tool_registry import (
     AgentRole,
     AgentToolRegistry,
@@ -47,9 +48,9 @@ class ExecutorSubmission(Arguments):
         return self
 
 
-def executor_submission_schema():
+def executor_submission_schema(capabilities: ExecutorActionCapabilities | None = None):
     schema = tool_schema(ExecutorSubmission)
-    schema["$defs"]["Action"] = executor_action_variants_schema()
+    schema["$defs"]["Action"] = executor_action_variants_schema(capabilities)
     return schema
 
 
@@ -98,13 +99,15 @@ def terminal_registry(session, schema, name, description, handler, *, timeout_ms
 
 
 class ExecutionSession(AgentSession):
+    desktop_tools = None
+
     def freeze_allow_dirs(self, dirs):
         result = super().freeze_allow_dirs(dirs)
         self._index = []  # Planner selects and runtime injects; no Executor discovery.
         return result
 
-    def _build_registry(self, external_handlers):
-        legacy = super()._build_registry(external_handlers)
+    def _build_registry(self, external_handlers, *, legacy_action_catalog: bool = False):
+        legacy = super()._build_registry(external_handlers, legacy_action_catalog=legacy_action_catalog)
         registry = AgentToolRegistry()
         for spec in legacy.specs_for_role(self.role):
             if spec.category == ToolCategory.TERMINAL or spec.name == "load_skill":
@@ -115,13 +118,28 @@ class ExecutionSession(AgentSession):
 
             registry.register(spec, delegate)
 
+        if self.desktop_tools is not None:
+            self.desktop_tools.register(registry, store=self.store)
+
         async def submit(args, ctx):
-            submission = ExecutorSubmission.model_validate(args)
+            submission = ExecutorSubmission.model_validate(
+                args, context={"legacy_device_action": self.action_capabilities is None},
+            )
             if submission.observation_id != ctx.state.get("active_observation_id"):
                 return AgentToolResult(
                     status=ToolStatus.INVALID_ARGUMENTS,
                     summary="Use the current observation_id; historical screens cannot ground actions.",
                     error="stale_observation",
+                )
+            if (
+                self.desktop_tools is not None
+                and submission.decision == "act"
+                and submission.observation_id == ctx.state.get("desktop_mutation_observation")
+            ):
+                return AgentToolResult(
+                    status=ToolStatus.PRECONDITION_NOT_MET,
+                    summary="Refresh the desktop observation before sending GUI input.",
+                    error="desktop_observation_stale",
                 )
             if submission.decision == "advance":
                 runtime = self.state.revisable
@@ -177,6 +195,10 @@ class ExecutionSession(AgentSession):
                 )
             if result.status == ToolStatus.SUCCEEDED and result.terminal_value:
                 if submission.notes:
+                    rejection = submitted_note_error(self.store, submission.notes)
+                    if rejection is not None:
+                        return rejection
+
                     def write_notes():
                         for ordinal,note in enumerate(submission.notes):
                             save_note(self.store, note, self.state,write_identity=f"submission:{ordinal}")
@@ -200,7 +222,7 @@ class ExecutionSession(AgentSession):
                 category=ToolCategory.TERMINAL,
                 recovery_effect="local_write",
                 roles=(AgentRole.EXECUTOR,),
-                parameters=executor_submission_schema(),
+                parameters=executor_submission_schema(None if legacy_action_catalog else self.action_capabilities),
             ),
             submit,
         )

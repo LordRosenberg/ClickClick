@@ -4,8 +4,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from agent.decision_role import DecisionRoleRunner
 from agent.session import AgentSession
 from agent.skills.library import SkillLibrary, parse_skill_markdown
+from shared.schemas import AgentState
 
 ROOT = Path(__file__).resolve().parents[1] / 'skills'
 
@@ -20,6 +22,44 @@ def test_interface_ownership_preserves_shared_methods_and_app_exceptions():
         assert lib.get('documentsui-location-evidence') is None
         assert lib.get('androidworld-tasks-find-by-date') is None  # Third-party exception retained.
     assert admin.for_device(['androidworld_api33']).get('documentsui-location-evidence')
+
+
+def test_desktop_app_id_and_explicit_system_scope_do_not_depend_on_package_syntax(tmp_path):
+    lib = SkillLibrary(tmp_path)
+    pack = lib.create_canonical(
+        name="gnome-settings", app="gnome-control-center", kind="app_core",
+        interface_scope="system", device_profiles=["gnome-shell-test"],
+        body="## Hints\nCheck the current settings pane.",
+    )
+    assert pack.scope_key() == "apps/gnome-control-center"
+    assert lib.for_device(["gnome-shell-test"]).app_ids_with_skills() == {"gnome-control-center"}
+    assert lib.for_device(["androidworld_api33"]).get(pack.id) is None
+    historical = lib.create_canonical(
+        name="legacy-scope", app="com.example.notes", kind="app_core", interface_scope="generic",
+    )
+    assert historical.interface_scope == "generic"
+
+
+@pytest.mark.parametrize("scope,verified,expected", [
+    ("window", True, {"desktop-route"}), ("display", False, set()), ("display", True, {"desktop-route"}),
+])
+def test_planner_catalog_respects_verified_desktop_app_scope(tmp_path, scope, verified, expected):
+    lib = SkillLibrary(tmp_path)
+    for app, name in (("soffice", "desktop-route"), ("com.demo", "mobile-route")):
+        lib.create_canonical(
+            name=name, app=app, kind="workflow", description="Workflow",
+            capability="edit", body="## Procedure\nEdit.\n## Verification\nObserve the change.",
+        )
+    role = DecisionRoleRunner("planner", model="test")
+    role.session = AgentSession("planner", "test", library=lib)
+    state = AgentState(instruction="Use com.demo")
+    package = SimpleNamespace(
+        ui=SimpleNamespace(app_id="soffice"), accepted=True,
+        capture_meta={"capabilities": {"desktop_scope": scope, "foreground_app_verified": verified}},
+    )
+
+    role.prepare_lifecycle(state, package, task_id="task")
+    assert role.session.workflow_catalog_ids == expected
 
 
 @pytest.mark.parametrize('extra', [

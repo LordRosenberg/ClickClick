@@ -1,8 +1,7 @@
 """One readable action -> effect -> observation lifecycle.
 
-The coordinator deliberately owns only lifecycle and acceptance. Android
-transport/provider fallback stays in the driver, while model and app business
-rules stay in prompts/skills.
+The coordinator owns lifecycle and acceptance. Capture and transport fallbacks
+stay in the driver, while app business rules stay in prompts and skills.
 """
 
 from __future__ import annotations
@@ -26,6 +25,8 @@ from perception.observation import (
     decoded_image_size,
     mechanical_tree_usable,
 )
+from driver.frame_stream import active_task_frame_stream
+from driver.accessibility import android_interaction_kind
 from driver.observation_deadline import (
     CURRENT_DEADLINE_MS,
     ObservationDeadline,
@@ -49,10 +50,10 @@ MAX_CAPTURE_ATTEMPTS = 2
 DEFAULT_RESAMPLE_SETTLE_MS = 1_000
 RESAMPLE_SETTLE_ENV = "CLICKCLICK_OBSERVATION_RESAMPLE_SETTLE_MS"
 INTERACTION_ACK_ACTION_EVENTS = {
-    "tap_xy": frozenset({1}),
-    "long_press": frozenset({2}),
-    "scroll": frozenset({4096}),
-    "swipe": frozenset({4096}),
+    "tap_xy": "activate",
+    "long_press": "long_activate",
+    "scroll": "scroll",
+    "swipe": "scroll",
 }
 INTERACTION_ACK_BOUNDS_TOLERANCE_PX = 4
 INTERACTION_EVENT_READS_ENV = "CLICKCLICK_INTERACTION_EVENT_READS_ENABLED"
@@ -101,18 +102,23 @@ def interaction_ack_for_batch(
     batch: Any | None,
 ) -> tuple[str, str | None]:
     """Return a non-semantic acknowledgement from one complete bounded read."""
-    eligible_types = INTERACTION_ACK_ACTION_EVENTS.get(action.type)
-    if eligible_types is None or target is None or batch is None:
+    interaction_kind = INTERACTION_ACK_ACTION_EVENTS.get(action.type)
+    if interaction_kind is None or target is None or batch is None:
         return "unavailable", None
     if not bool(getattr(batch, "complete_coverage", False)):
         return "unavailable", None
     for event in tuple(getattr(batch, "events", ())):
+        event_kind = getattr(event, "interaction_kind", None)
+        if event_kind is None:
+            event_kind = android_interaction_kind(getattr(event, "event_type", -1))
         if (
-            int(getattr(event, "event_type", -1)) in eligible_types
+            event_kind == interaction_kind
             and _event_matches_target(event, target)
         ):
             return "confirmed", "accessibility_event"
     return "unobserved", None
+
+
 def unchanged_post_action_observation(
     before: ObservationPackage,
     after: ObservationPackage,
@@ -182,13 +188,16 @@ def _mechanical_component_facts(
     meta = package.capture_meta or {}
     tree_usable = mechanical_tree_usable(meta, package.gap_reasons)
     pixel_width, pixel_height = decoded_image_size(package.clean_png)
+    provider_complete = (
+        str(meta.get("pixel_provider") or "") in {"scrcpy", "adb_screencap", "driver_get_frame", "wda_screenshot"}
+        if package.ui.platform == "android" else meta.get("pixels_capture_complete", True) is True
+    )
     pixels_usable = bool(
         pixel_width > 0
         and pixel_height > 0
         and package.frame_width > 0
         and package.frame_height > 0
-        and str(meta.get("pixel_provider") or "")
-        in {"scrcpy", "adb_screencap", "driver_get_frame"}
+        and provider_complete
     )
     return MechanicalComponentFacts(
         tree_usable=tree_usable,
@@ -243,6 +252,8 @@ def _mechanical_resample_reason(package: ObservationPackage) -> str:
         return "foreground_identity_unavailable"
     if bool(meta.get("foreground_identity_conflict")):
         return "foreground_identity_conflict"
+    if meta.get("coordinate_input_compatible") is False:
+        return "coordinate_input_incompatible"
     ownership = str(meta.get("tree_ownership_status") or "")
     if ownership in {"conflict", "ambiguous"}:
         return f"tree_ownership_{ownership}"
@@ -279,7 +290,7 @@ def effect_class_for(action: Action) -> EffectClass:
         return EffectClass.TEXT_INPUT
     if action.type in {"swipe", "scroll", "drag", "long_press", "double_tap"}:
         return EffectClass.GESTURE
-    if action.type in {"tap", "tap_xy", "key", "launch", "back", "home"}:
+    if action.type in {"tap", "tap_xy", "right_click", "hover", "key", "launch", "back", "home"}:
         return EffectClass.UI_TRANSITION
     return EffectClass.NONE
 
@@ -329,6 +340,8 @@ def observation_acceptance_reason(package: ObservationPackage) -> str:
     if not components.tree_usable and not components.pixels_usable:
         return "grounding_evidence_unavailable"
     if package.mode == ObservationMode.IMAGE_ONLY:
+        if package.capture_meta.get("coordinate_input_compatible") is False:
+            return "coordinate_input_incompatible"
         return "" if components.pixels_usable else "image_only_pixels_unavailable"
     if not components.tree_usable:
         return "capture_incomplete"
@@ -596,21 +609,21 @@ class ActionObservationTransaction:
         capture = getattr(self.driver, "capture_deadline_frame", None)
 
         async def capture_frame() -> tuple[dict[str, Any], bytes | None, dict[str, Any]]:
-            metadata: dict[str, Any] = {}
             if callable(capture):
                 tree, shot, metadata = await capture(capture_deadline)
-                raw_capture = tree.setdefault("_capture", {})
-                if isinstance(raw_capture, dict):
-                    raw_capture.update(metadata)
-                return tree, shot, metadata
-
-            tree, shot = await self.driver.get_frame()
-            captured_ms = time.monotonic() * 1000.0
-            raw_capture = tree.setdefault("_capture", {})
+            else:
+                tree, shot = await self.driver.get_frame()
+                metadata = {}
+            raw_capture = tree.get("_capture", {})
             if isinstance(raw_capture, dict):
-                raw_capture.setdefault("pixel_provider", "driver_get_frame")
-                raw_capture.setdefault("pixel_monotonic_ms", captured_ms)
-                raw_capture.setdefault("coherence_status", "driver_current")
+                raw_capture = {**raw_capture, **metadata}
+                if not callable(capture):
+                    raw_capture.setdefault("pixel_provider", "driver_get_frame")
+                    raw_capture.setdefault("pixel_monotonic_ms", time.monotonic() * 1000.0)
+                    raw_capture.setdefault("coherence_status", "driver_current")
+                if raw_capture.get("platform", "android") != "android":
+                    raw_capture.setdefault("pixels_capture_complete", bool(shot))
+                tree = {**tree, "_capture": raw_capture}
             return tree, shot, metadata
 
         anterior_identity_timeout: ObservationStageError | None = None
@@ -972,6 +985,14 @@ class ActionObservationTransaction:
         latest: ObservationPackage | None = None
         resample_trigger = ""
         settle_elapsed_ms = 0.0
+        task_stream = active_task_frame_stream(self.driver)
+
+        def note_for_preview(package: ObservationPackage) -> None:
+            if task_stream is not None and _mechanical_component_facts(package).pixels_usable:
+                task_stream.note_observation(
+                    source_identity=str(package.capture_meta.get("sequence_source") or ""),
+                    timestamp=package.captured_monotonic_ms / 1000.0,
+                )
 
         async def settle_once() -> bool:
             nonlocal settle_elapsed_ms
@@ -1085,6 +1106,7 @@ class ActionObservationTransaction:
             latest.accepted = True
             latest.acceptance_reason = "accepted"
             latest.capture_meta["evidence_tier"] = _evidence_tier(latest)
+            note_for_preview(latest)
             return latest
 
         if latest is not None:
@@ -1092,6 +1114,7 @@ class ActionObservationTransaction:
             if not reason:
                 latest.accepted = True
                 latest.acceptance_reason = "accepted"
+                note_for_preview(latest)
                 return latest
             return _sanitize_rejected_observation(latest, reason=reason)
         raise ObservationStageError(
@@ -1140,6 +1163,9 @@ class ActionObservationTransaction:
         durable = current_execution.get()
         if durable is not None:
             durable.sensitive = bool(target and target.password)
+        frame_stream = active_task_frame_stream(self.driver)
+        if frame_stream is not None and action.type != "sleep":
+            frame_stream.begin_action()
         result = await self.driver.act(action)
         dispatch_completed_ms = time.monotonic() * 1000.0
         post_action_settle_elapsed_ms = 0.0
@@ -1253,12 +1279,20 @@ class ActionObservationTransaction:
             ),
         })
 
-        if result.detail.get("node_click_status") == "outcome_unknown":
+        if result.detail.get("dispatch_unknown") is True:
+            receipt.effect_outcome = EffectOutcome.UNKNOWN
+            effect_reason = "dispatch_outcome_unknown_observe_before_retry"
+        elif result.detail.get("node_click_status") == "outcome_unknown":
             receipt.effect_outcome = EffectOutcome.UNKNOWN
             effect_reason = "node_click_outcome_unknown_observe_before_retry"
         elif not result.success:
             receipt.effect_outcome = EffectOutcome.FAILED
             effect_reason = result.message or "dispatch_failed"
+        elif action.type == "replace_text" and result.detail.get("replacement_readback") is True:
+            receipt.effect_outcome = EffectOutcome.CONFIRMED
+            if after.accepted:
+                receipt.effect_observation_id = after.observation_id
+            effect_reason = "editable_value_read_back"
         elif action.type == "launch":
             foreground = (after.ui.app_id or "").strip()
             if launch_target and after.accepted and foreground == launch_target:
@@ -1300,5 +1334,11 @@ class ActionObservationTransaction:
             and unchanged_post_action_observation(before, after)
         ):
             receipt.visible_change = "none"
+        input_context = result.detail.pop("desktop_input_context", None)
+        observed_context = after.capture_meta.get("desktop_input_context")
+        if input_context and after.accepted and observed_context:
+            result.detail["desktop_context_change"] = (
+                "same" if observed_context == input_context else "changed"
+            )
         result.receipt = receipt
         return result, after

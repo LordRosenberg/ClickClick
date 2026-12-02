@@ -196,4 +196,33 @@ def installed_environment(home):
     # Put bundled adb first only in this process, never modify machine PATH.
     env["PATH"] = str(adb.parent) + os.pathsep + env.get("PATH", "")
     env.update(model_environment(data))
+    ios = read_json(data / "ios.json")
+    ios_settings = {
+        "enabled": "ENABLED",
+        "go_ios_path": "GO_IOS_PATH",
+        "wda_urls": "WDA_URLS_JSON",
+        "mjpeg_urls": "MJPEG_URLS_JSON",
+        "wda_bundle_id": "WDA_BUNDLE_ID",
+        "wda_runner_id": "WDA_RUNNER_ID",
+        "wda_xctest": "WDA_XCTEST",
+    }
+    for key, setting in ios_settings.items():
+        if key in ios:
+            value = ios[key]
+            env[f"CLICKCLICK_IOS_{setting}"] = (
+                value if isinstance(value, str) else json.dumps(value)
+            )
+    desktop_target = read_json(data / "desktop-target.json")
+    desktop_settings = {
+        "enabled": "CONTROL_ENABLED",
+        "scope": "SCOPE",
+        "target_app": "TARGET_APP",
+        "target_title": "TARGET_TITLE",
+        "focus_wait_s": "FOCUS_WAIT_S",
+        "macos_helper_path": "MACOS_HELPER_PATH",
+    }
+    for key, setting in desktop_settings.items():
+        if key in desktop_target:
+            value = desktop_target[key]
+            env[f"CLICKCLICK_DESKTOP_{setting}"] = value if isinstance(value, str) else json.dumps(value)
     return env, root / "app"

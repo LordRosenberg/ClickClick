@@ -13,6 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from driver.desktop_target import is_desktop_binding
 from shared.chatgpt_auth import chatgpt_status
 from shared.model_catalog import build_model_catalog, is_chatgpt_subscription_model
 from shared.schemas import TaskStatus
@@ -23,6 +24,8 @@ from shared.hitl import HumanInputBroker, InputConflict
 TERMINAL = {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED}
 CONSOLE_HELP = "向用户提供 console_url：观测截图查看已保存的任务画面，Timeline 查看步骤和模型输入输出，Trace 查看详细日志。快照是已保存的历史画面。"
 DEVICE_SETUP = {
+    "native_desktop": "Windows、macOS 和 Linux X11 支持本机窗口控制。配置目标应用，在任务前切到目标窗口，并按桌面接入指南运行 doctor。提交任务时显式选择桌面设备。见 docs/native-desktop-setup.zh-CN.md。",
+    "iphone": "Windows/macOS USB：解锁并信任电脑、开启 Developer Mode，安装已签名 WDA；按 docs/ios-setup.zh-CN.md 显式启动或配置 attach URL。iPhone 的设备键为 ios:<udid>，系统 Back 不可用；实时预览需要配置 WDA MJPEG 流。",
     "physical_phone": "Android 8.0+/API 26：可用 USB 调试/数据线并接受电脑授权；Android 11+ 也可同一 Wi-Fi 开启无线调试，通过配对码配对后连接，不需要数据线。配对端口和连接端口不同；adb devices -l 中应为 device，unauthorized/offline 均未就绪。",
     "emulator": "启动支持 ADB 的 Android 8.0+/API 26 模拟器并等待开机；先用 adb devices -l 查实际序列号。需网络连接时按模拟器文档使用实际 ADB 主机/端口，不猜测固定端口。",
     "local_driver": "设备接在这台 PC 时，.env 设置 CLICKCLICK_USE_FIXTURE_DRIVER=false，清空 CLICKCLICK_DRIVER_URL 与此前配置的 CLICKCLICK_DRIVER_URLS_JSON，然后重启后台。本地使用内嵌 Driver。",
@@ -40,6 +43,15 @@ class AssistantTaskBody(BaseModel):
     submission_origin: str = Field(default="assistant", pattern="^(assistant|cli)$")
     hitl_enabled: bool | None = None
     generate_test_script: bool = Field(default=False, strict=True)
+
+
+def _device_platform(device: dict) -> str:
+    if platform := device.get("platform"):
+        return platform
+    serial = device["serial"]
+    if serial.startswith("ios:"):
+        return "ios"
+    return "fixture" if serial == "fixture" else "android"
 
 
 def mount_assistant_api(app, *, db, artifacts, pool, settings, create_task, task_body,
@@ -136,6 +148,7 @@ def mount_assistant_api(app, *, db, artifacts, pool, settings, create_task, task
         busy = db.busy_serials()
         devices = [{"device_id": d.get("key") or d["serial"],
                     "name": d.get("market_name") or d.get("model") or d["serial"],
+                    "platform": _device_platform(d),
                     "busy_task_id": busy.get(d.get("key") or d["serial"]),
                     "environment": pool.environment_status(d.get("key") or d["serial"])}
                    for d in inventory[:64]]
@@ -146,16 +159,25 @@ def mount_assistant_api(app, *, db, artifacts, pool, settings, create_task, task
         if authentication["subscription_authenticated"] is False:
             guidance.append("在 ClickClick Console 设置页完成 ChatGPT 订阅登录授权。MCP 使用 ClickClick 自己的模型授权，不会自动复用助手登录。")
         if not devices:
-            guidance.append("没有在线设备：真机检查 USB 调试/数据线/ADB 授权，或同一 Wi-Fi 的无线调试配对与实际连接端口；模拟器检查开机与 ADB 连接。按 device_setup 排查，adb devices -l 应显示 device。")
+            guidance.append("没有在线设备。Android 请检查 ADB 连接和授权；iPhone 请检查 go-ios、USB 数据线及电脑信任。可按 device_setup 查看各平台的接入步骤。")
         for device in devices:
             environment = device["environment"]
             if not environment:
                 guidance.append(f"设备 {device['device_id']} 尚无初始化结果：等待后台初始化后再次查询 get_status，不要仅凭在线就报告完全就绪。Console Devices 可查看在线/忙碌状态。")
+            elif environment.get("status") == "start_required":
+                guidance.append(f"设备 {device['device_id']} 已配置托管启动，任务开始时会尝试启动 WDA，启动通过后才能执行。")
             elif environment.get("status") != "ready":
-                guidance.append(f"设备 {device['device_id']} 环境状态为 {environment.get('status', 'unknown')}：查看返回的 environment.steps 与 guidance，按部署指南处理后等待后台重试。")
+                if is_desktop_binding(device["device_id"]):
+                    guidance.append(f"桌面 {device['device_id']} 尚未就绪，请将已配置的应用切到前台，并用桌面接入指南检查权限。")
+                elif device["platform"] == "ios":
+                    guidance.append(f"设备 {device['device_id']} 环境状态为 {environment.get('status', 'unknown')}，请查看 environment.reason 和 iOS 接入指南。")
+                else:
+                    guidance.append(f"设备 {device['device_id']} 环境状态为 {environment.get('status', 'unknown')}：查看返回的 environment.steps 与 guidance，按部署指南处理后等待后台重试。")
         docs_dir = Path.cwd() / "docs"
         setup_guides = {name: str((docs_dir / filename).resolve()) for name, filename in {
             "desktop_setup": "desktop-setup.zh-CN.md",
+            "ios_setup": "ios-setup.zh-CN.md",
+            "native_desktop_setup": "native-desktop-setup.zh-CN.md",
             "assistant_setup": "local-mcp.zh-CN.md",
             "deployment": "deployment.zh-CN.md",
             "collector": "accessibility-collector-setup.zh-CN.md",
@@ -183,8 +205,28 @@ def mount_assistant_api(app, *, db, artifacts, pool, settings, create_task, task
             devices = [db.get_task(tid).device_serial for tid in submission["task_ids"]]
         if devices is None:
             inventory = await pool.inventory()
-            available = [d.get("key") or d["serial"] for d in inventory
-                         if (d.get("key") or d["serial"]) not in db.busy_serials()]
+            busy = db.busy_serials()
+            available = []
+            for device in inventory:
+                key = device.get("key") or device["serial"]
+                if key in busy:
+                    continue
+                if is_desktop_binding(key):
+                    continue
+                if _device_platform(device) == "ios":
+                    # Reconciliation owns readiness checks. Reuse its current
+                    # result so an idle iPhone cannot delay an Android submission.
+                    environment = pool.environment_status(key) or {}
+                    reported = environment.get("serial")
+                    if not isinstance(reported, str) or reported.casefold() != device["serial"].casefold():
+                        continue
+                    status = environment.get("status")
+                    if status != "ready" and not (
+                        status == "start_required"
+                        and environment.get("managed_runtime_configured") is True
+                    ):
+                        continue
+                available.append(key)
             if len(available) != 1:
                 raise HTTPException(409, "select device_ids explicitly using get_status")
             devices = available
@@ -199,6 +241,12 @@ def mount_assistant_api(app, *, db, artifacts, pool, settings, create_task, task
 
     @router.post("/tasks")
     async def start(body: AssistantTaskBody, background_tasks: BackgroundTasks):
+        if body.device_ids and any(
+            device_id.strip().rsplit("/", 1)[-1].startswith("ios:") for device_id in body.device_ids
+        ) and not db.get_submission(body.request_key):
+            discover_ios = getattr(pool, "ios_inventory", None)
+            if callable(discover_ios):
+                await discover_ios(wait=True)
         # Include implicit-device selection in the same lock as dedup/create.
         async with submission_lock:
             return await _start(body, background_tasks)

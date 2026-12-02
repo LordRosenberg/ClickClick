@@ -126,3 +126,24 @@ async def test_no_id_write_is_once_and_requires_confirmed_readback(outcome):
     assert result.detail["input_steps"]["readback"] == {
         "exact": "exact_match", "different": "different", "lost_identity": "unknown",
     }[outcome]
+
+
+@pytest.mark.asyncio
+async def test_other_platform_does_not_inherit_android_target_evidence():
+    before = form(focused=1)
+    before.ui.platform = "ios"
+
+    async def unexpected_dispatch(*args, **kwargs):
+        pytest.fail("No action may dispatch without a target-evidence provider")
+
+    result, after = await replace_target_text(
+        SimpleNamespace(act_and_observe=unexpected_dispatch),
+        Action(type="replace_text", index=6, text="final"),
+        before,
+        target_snapshot=None,
+        cancel_requested=lambda: False,
+        remaining_actions=1,
+    )
+    assert after is before
+    assert not result.success
+    assert result.detail["input_steps"]["clear"] == "not_attempted"

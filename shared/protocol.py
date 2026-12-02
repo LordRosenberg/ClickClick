@@ -16,7 +16,7 @@ class AppBuild(TypedDict):
 
 
 class UnsupportedPlatformError(Exception):
-    """Raised when a non-Android driver is requested in the MVP."""
+    """Raised when the configured transport cannot serve a requested platform."""
 
 
 @runtime_checkable

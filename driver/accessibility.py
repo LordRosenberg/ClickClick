@@ -160,6 +160,22 @@ class AccessibilityInteractionEvent:
     editable: bool
     password: bool
 
+    @property
+    def interaction_kind(self) -> str | None:
+        """Translate Android collector constants at the backend boundary."""
+        return android_interaction_kind(self.event_type)
+
+
+_INTERACTION_KINDS = {
+    0x0001: "activate",
+    0x0002: "long_activate",
+    0x1000: "scroll",
+}
+
+
+def android_interaction_kind(event_type: int) -> str | None:
+    return _INTERACTION_KINDS.get(int(event_type))
+
 
 @dataclass(frozen=True)
 class AccessibilityEventBatch:

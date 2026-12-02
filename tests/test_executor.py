@@ -105,11 +105,12 @@ def test_required_params_key_with_key():
     assert _required_params_satisfied(_a("key", key="delete"))
 
 
-def test_action_model_rejects_unsupported_key_chord():
+def test_action_model_keeps_key_and_modifiers_separate():
     from pydantic import ValidationError
 
-    with pytest.raises(ValidationError, match="key chords are unsupported"):
+    with pytest.raises(ValidationError, match="key requires one named key"):
         Action(type="key", key="CTRL+A")
+    assert Action(type="key", key="a", modifiers=["ctrl"]).key_chord == "ctrl+a"
 
 
 def test_required_params_launch_missing_app():
@@ -581,6 +582,42 @@ def _submit_json(
     }
     payload.update(overrides)
     return json.dumps(payload, ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+async def test_executor_applies_bound_driver_actions_before_opening_role_loop(monkeypatch):
+    from perception.observation import ObservationPackage
+    from shared.llm_gateway import GatewayResponse, ToolCall
+
+    driver = _FakeDriver()
+    driver.capabilities = {"actions": ["tap_xy", "key", "sleep"], "keys": ["enter", "delete"]}
+    executor = Executor(driver, model="test-model")
+    package = ObservationPackage(
+        ui=CanonicalUI(app_id="editor.exe"), mode=ObservationMode.TREE_ONLY, text_for_llm="Editor",
+        image_for_llm=None, annotated_png=None, gap_reasons=[], estimated_tokens=0,
+    )
+    decisions = [
+        _submit_json({"type": "launch", "app": "editor.exe"}),
+        json.dumps({"decision": "request_review", "summary": "Editor is already open"}),
+    ]
+    calls = []
+
+    async def complete(_model, _messages, *, tools, **_options):
+        submit = next(tool["function"] for tool in tools if tool["function"]["name"] == "submit_executor_step")
+        actions = submit["parameters"]["properties"]["action"]["properties"]
+        assert set(actions["type"]["enum"]) == {"tap_xy", "key", "sleep"}
+        assert set(actions["key"]["enum"]) == {"enter", "delete"}
+        calls.append(actions)
+        return GatewayResponse(
+            content="", model="test-model", stop_reason="tool_calls",
+            tool_calls=[ToolCall(id=f"call_{len(calls)}", name="submit_executor_step", arguments=decisions.pop(0))],
+        )
+
+    monkeypatch.setattr("agent.session.complete", complete)
+    step, *_ = await executor.act_once("Inspect Editor", package)
+    assert step.decision.value == "request_review"
+    assert len(calls) == 2
+    assert driver.acts == []
 
 
 @pytest.mark.asyncio

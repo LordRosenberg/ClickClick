@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from enum import Enum
+from math import isfinite
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, field_validator, model_serializer,
+    model_validator,
+)
 
 from shared.revisable import PlanRuntime
 
@@ -297,6 +302,7 @@ class ExecutorDecisionKind(str, Enum):
     REQUEST_REPLAN = "request_replan"
 
 
+# Compatibility vocabulary for callers without per-device capability metadata.
 SUPPORTED_ANDROID_KEY_ACTIONS = (
     "back",
     "home",
@@ -309,6 +315,10 @@ SUPPORTED_ANDROID_KEY_ACTIONS = (
     "power",
     "media_pause",
 )
+KEY_ACTION_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+KEY_MODIFIERS = ("ctrl", "shift", "alt", "meta")
+MAX_DRAG_WAYPOINTS = 14
+DESKTOP_COORDINATE_ACTIONS = frozenset({"tap_xy", "double_tap", "right_click", "hover", "scroll", "drag"})
 
 
 class Action(BaseModel):
@@ -319,7 +329,8 @@ class Action(BaseModel):
     `launch`/`back`/`home`/`sleep`.
     `scroll` carries a content-navigation `direction`: down reveals content
     below, up reveals content above, and horizontal values follow the same
-    convention. `long_press` and `drag` reuse `duration_ms`; `drag` uses `x/y`
+    convention. A device can support an optional `x/y` scroll anchor.
+    `long_press` and `drag` reuse `duration_ms`; `drag` uses `x/y`
     as start and `x2/y2` as end. `drag.hold_before_move` optionally adds the
     system long-press delay before movement, without lifting the finger.
     """
@@ -328,6 +339,8 @@ class Action(BaseModel):
         "tap",
         "tap_xy",
         "double_tap",
+        "right_click",
+        "hover",
         "skill_authorized_action",
         "type",
         "replace_text",
@@ -347,10 +360,16 @@ class Action(BaseModel):
     y: float | None = None
     x2: float | None = None
     y2: float | None = None
+    waypoints: list[tuple[float, float]] | None = Field(default=None, min_length=1, max_length=MAX_DRAG_WAYPOINTS)
+    detail_tile: str | None = Field(default=None, min_length=1, max_length=96)
     text: str | None = None
     key: str | None = None
+    modifiers: list[Literal["ctrl", "shift", "alt", "meta"]] | None = Field(
+        default=None, min_length=1, max_length=4,
+    )
     app: str | None = None
     direction: Literal["up", "down", "left", "right"] | None = None
+    scroll_steps: int | None = Field(default=None, ge=1, le=12, strict=True)
     duration_ms: int | None = None
     hold_before_move: bool | None = Field(default=None, strict=True)
     skill_action_id: str | None = None
@@ -358,18 +377,57 @@ class Action(BaseModel):
     # or resurrected from serialized history/resume data.
     _node_handle: str = PrivateAttr(default="")
 
+    @property
+    def key_chord(self) -> str:
+        return "+".join((*[key for key in KEY_MODIFIERS if key in (self.modifiers or ())], self.key or ""))
+
+    @model_serializer(mode="wrap")
+    def serialize_action(self, handler):
+        data = handler(self)
+        for field in ("modifiers", "scroll_steps", "waypoints", "detail_tile"):
+            if getattr(self, field) is None:
+                data.pop(field, None)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_action_fields(cls, value: Any, info: ValidationInfo) -> Any:
+        if (info.context or {}).get("legacy_device_action") and isinstance(value, dict):
+            return {key: item for key, item in value.items()
+                    if key not in {"modifiers", "scroll_steps", "waypoints", "detail_tile"}}
+        return value
+
+    @field_validator("type")
+    @classmethod
+    def legacy_action_type(cls, value: str, info: ValidationInfo) -> str:
+        if (info.context or {}).get("legacy_device_action") and value in {"right_click", "hover"}:
+            raise ValueError("action type is unknown to this device")
+        return value
+
     @model_validator(mode="after")
-    def validate_skill_authorized_target(self):
+    def validate_skill_authorized_target(self, info: ValidationInfo):
         if self.hold_before_move and self.type != "drag":
             raise ValueError("hold_before_move is only supported for drag")
-        if (
-            self.type == "key"
-            and self.key is not None
-            and self.key not in SUPPORTED_ANDROID_KEY_ACTIONS
+        if self.type == "key" and self.key is not None:
+            if (info.context or {}).get("legacy_device_action") and self.key not in SUPPORTED_ANDROID_KEY_ACTIONS:
+                raise ValueError("key requires one supported Android key name; key chords are unsupported")
+            if not KEY_ACTION_NAME.fullmatch(self.key):
+                raise ValueError("key requires one named key; supply supported modifiers separately")
+        if self.modifiers is not None:
+            if self.type != "tap_xy" and (self.type != "key" or self.key is None):
+                raise ValueError("modifiers require a key or coordinate click")
+            if len(set(self.modifiers)) != len(self.modifiers):
+                raise ValueError("modifiers must be unique")
+        if self.scroll_steps is not None and self.type != "scroll":
+            raise ValueError("scroll_steps is only supported for scroll")
+        if self.waypoints is not None and (
+            self.type != "drag" or any(not isfinite(v) for pair in self.waypoints for v in pair)
         ):
-            raise ValueError(
-                "key requires one supported Android key name; key chords are unsupported"
-            )
+            raise ValueError("waypoints require a drag and finite coordinate pairs")
+        if self.detail_tile is not None and (
+            self.type not in DESKTOP_COORDINATE_ACTIONS or self.x is None or self.y is None
+        ):
+            raise ValueError("detail_tile requires an explicit coordinate action")
         if self.type != "skill_authorized_action":
             return self
         if not self.skill_action_id or not self.skill_action_id.strip():
@@ -484,15 +542,27 @@ class SubmittedActionSnapshot(BaseModel):
     y: float | None = None
     x2: float | None = None
     y2: float | None = None
+    waypoints: list[tuple[float, float]] | None = None
+    detail_tile: str | None = None
     text: str | None = None
     text_redacted: bool = False
     key: str | None = None
+    modifiers: list[Literal["ctrl", "shift", "alt", "meta"]] | None = None
     app: str | None = None
     direction: str | None = None
+    scroll_steps: int | None = None
     duration_ms: int | None = None
     hold_before_move: bool | None = None
     skill_action_id: str | None = None
     image_size: tuple[int, int] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_action(self, handler):
+        data = handler(self)
+        for field in ("modifiers", "scroll_steps", "waypoints", "detail_tile"):
+            if getattr(self, field) is None:
+                data.pop(field, None)
+        return data
 
     @model_validator(mode="after")
     def validate_image_size(self) -> SubmittedActionSnapshot:

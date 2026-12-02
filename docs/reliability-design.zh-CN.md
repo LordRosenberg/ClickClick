@@ -2,7 +2,7 @@
 
 [首页](../README.zh-CN.md) · [English](reliability-design.md) · [架构详解](architecture.zh-CN.md)
 
-ClickClick 让多模态模型通过屏幕完成 Android 工作流。本文分别介绍**核心能力、关键设计难点与取舍、工程支撑和效果评价**；模块接口与运行流程见[架构详解](architecture.zh-CN.md)。
+ClickClick 让多模态模型在 Android、iOS 和桌面上操作图形界面。任务编排共用 Agent Harness，设备交互由共享 Runtime 调用对应驱动。 [架构详解](architecture.zh-CN.md) · [Computer Use Runtime](computer-use-runtime.zh-CN.md)
 
 ## 为什么需要 Agent Harness
 
@@ -18,8 +18,8 @@ Agent Harness 为模型提供持续执行所需的上下文、工具和反馈。
 | 上下文与记忆 | 按角色组装上下文，维护原始记录、版本笔记、来源摘要与回查 | [上下文详设](memory-and-context.zh-CN.md) |
 | 可靠观测与执行 | 当前画面、动态序列与原生细节；目标绑定、输入校验与动作回执 | [观测与执行详设](observation-execution-consistency.zh-CN.md) |
 | 技能复用 | 按应用、设备、阶段和角色筛选并渐进式交付 Skills | [技能交付详设](skill-delivery.zh-CN.md) |
-| Skills 自学习 | 从任务轨迹学习，对已验证用例做配对回归，符合条件的低影响修订可自动发布 | [自学习详设](skill-evolution.zh-CN.md) |
-| GUI 脚本 | 按需录制、图树混合定位、前后核对与 Agent 有界接管 | [GUI 脚本详设](gui-script-design.zh-CN.md) |
+| Skills 自学习 | 从任务轨迹学习，专用 Android 环境支持配对回归与受控发布 | [自学习详设](skill-evolution.zh-CN.md) |
+| GUI 脚本 | 单 Android App 按需录制、图树混合定位、复验与 Agent 有界接管 | [GUI 脚本详设](gui-script-design.zh-CN.md) |
 | 双向 HITL | Agent 提问后续接原会话；用户主动补充要求并触发在线重规划 | [HITL 详设](hitl-design.zh-CN.md) |
 | 暂停与异常恢复 | 安全检查点续跑，以及支持恢复任务的异常接管与上下文重建 | [暂停与恢复详设](crash-recovery.zh-CN.md) |
 | 可观测性与评测 | 关联角色、模型、工具和观测记录，分析耗时与用量，并在基准环境中独立评分 | [可观测性](observability.zh-CN.md) · [评价体系](evaluation-design.zh-CN.md) |
@@ -52,13 +52,13 @@ Agent Harness 为模型提供持续执行所需的上下文、工具和反馈。
 
 **取舍：** 接收修改与计划生效分别记录。已派发动作先保存真实结果，不自动撤销外部效果；有效阶段和 Executor 历史可继续使用。暂停保持暂停，完成后的修改创建关联后续任务，预算与历史记录不重置。详见[双向 HITL 与在线重规划](hitl-design.zh-CN.md)。
 
-### 数据库提交与手机副作用之间的恢复
+### 数据库提交与设备副作用之间的恢复
 
-**难点：** 数据库事务不能覆盖 ADB 操作。崩溃可能发生在手机已执行、回执尚未保存的间隙，此时既不能断言未执行，也不能安全地直接重试。
+**难点**　设备操作与数据库各有提交时序。进程可能在设备已执行、回执尚未保存时崩溃，应先核对实际效果再决定是否继续输入。
 
 **设计：** 按“派发前意图 → Driver 执行 → 原始回执 → 后观测 → 步骤与完整状态”分阶段持久化。Driver journal 按 operation ID 去重，任务所有权、执行代次与设备输入隔离限制旧 worker；恢复清单保留原角色、计划、笔记、对话和已加载技能。
 
-**取舍：** 这些机制保证受控范围内的去重与状态一致性，不提供手机业务效果的 exactly-once 保证。查询不到可靠回执时保留结果未知、不重放，由原角色根据最新观测重新决策。正常暂停从安全检查点续跑；异常接管还须隔离旧输入链，并沿用累计预算与原时限。详见[异常中断恢复](crash-recovery.zh-CN.md)。
+**取舍**　去重覆盖可核对的操作意图及回执。查询不到可靠回执时，原角色根据保留的未知状态和最新观测重新决策。正常暂停从安全检查点续跑。异常接管还须由后端隔离旧输入，并沿用累计预算及原时限。 [异常中断恢复](crash-recovery.zh-CN.md) · [各平台恢复边界](computer-use-runtime.zh-CN.md)
 
 ### 有限轨迹中的知识提炼与验证成本
 

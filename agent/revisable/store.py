@@ -7,7 +7,9 @@ from typing import Any
 
 from agent.revisable.history import note_directory, page, stage_directory
 from agent.revisable.recall import source_id
+from agent.revisable.scope import foreground_app_verified, has_desktop_scope
 from agent.revisable.summary import project_summary
+from driver.desktop_target import DESKTOP_LABELS
 from perception.input_evidence import interaction_envelope
 from perception.observation import ObservationPackage, decoded_image_size
 from shared.artifacts import ArtifactStore, image_suffix
@@ -54,10 +56,14 @@ class TaskStore:
         profile = interaction_profile(enabled=config["enabled"], mode=config["mode"])
         row = self.db.get_agent_record(self.task_id, "prompt_policy", "roles")
         if row is None:
+            from driver.desktop_target import is_desktop_binding
+
+            task = self.db.get_task(self.task_id)
+            desktop_actions = is_desktop_binding(task.device_serial if task else None)
             payload = {
                 "version": POLICY_VERSION, "profile": profile.name, "wire": profile.snapshot(),
                 "roles": {name: render_role_system(name, hitl_enabled=profile.enabled,
-                                                  hitl_mode=config["mode"])
+                                                  hitl_mode=config["mode"], desktop_actions=desktop_actions)
                           for name in ("planner", "executor", "reviewer")},
             }
             row = self.put("prompt_policy", "roles", payload)
@@ -95,6 +101,20 @@ class TaskStore:
             image_ref = self.artifacts.save_bytes("history_images",image) if image else None
         except OSError:
             image_ref = None
+        capture_meta = getattr(package, "capture_meta", None) or {}
+        capabilities = capture_meta.get("capabilities")
+        capabilities = capabilities if isinstance(capabilities, dict) else {}
+        scoped_app = capabilities.get("platform") in DESKTOP_LABELS or has_desktop_scope(capabilities)
+        accepted = getattr(package, "accepted", False)
+        skill_app_id = (
+            package.ui.app_id
+            if accepted and foreground_app_verified(capabilities) else ""
+        )
+        action_capabilities = {
+            field: capabilities[field]
+            for field in ("platform", "actions", "keys", "unsupported", "input", "screen_detail")
+            if field in capabilities
+        } if scoped_app and accepted and "actions" in capabilities else {}
         self.put(
             "observation",
             package.observation_id,
@@ -105,6 +125,8 @@ class TaskStore:
                 "stage_ids": [state.revisable.stage_id],
                 "visits": [visit],
                 "app": package.ui.app_id,
+                **({"skill_app_id": skill_app_id} if scoped_app else {}),
+                **({"action_capabilities": action_capabilities} if action_capabilities else {}),
                 "text": package.text_for_llm,
                 "image_ref": image_ref,
             },

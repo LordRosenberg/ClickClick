@@ -455,8 +455,14 @@ def build_packet(task, store, *, manual=False, character_budget=12000):
     for clue in navigation_returns:
         append_bounded("navigation_returns", clue)
     for row in observations[-2:]:
-        append_bounded("observations", {"source": source(row, "observation"), "app": row["payload"].get("app"),
-            "preview": str(row["payload"].get("text") or "")[:500]})
+        record = row["payload"]
+        app_id = record.get("app")
+        skill_app_id = record.get("skill_app_id", app_id)
+        append_bounded("observations", {
+            "source": source(row, "observation"), "app": app_id,
+            **({"skill_app_id": skill_app_id} if skill_app_id != app_id else {}),
+            "preview": str(record.get("text") or "")[:500],
+        })
     packet["omitted_observations"] -= len(packet["observations"])
     # A bounded directory and literal retained text expose coverage gaps without
     # model-generated compression or a full trajectory in the initial prompt.

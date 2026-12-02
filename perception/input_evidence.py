@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from shared.schemas import (
     CanonicalUI,
@@ -12,6 +12,9 @@ from shared.schemas import (
     InteractionStateEvidence,
     UIElement,
 )
+
+if TYPE_CHECKING:
+    from perception.observation import ObservationPackage
 
 
 Editability = Literal["editable", "not_editable", "unknown", "conflict"]
@@ -37,6 +40,103 @@ def editability_evidence(el: UIElement) -> Editability:
 
 def is_editable(el: UIElement) -> bool:
     return editability_evidence(el) == "editable"
+
+
+class TargetedInputEvidence(Protocol):
+    def supported_target(self, package: ObservationPackage, index: int) -> UIElement | None: ...
+    def focused_same_target(
+        self, before: ObservationPackage, target: UIElement, after: ObservationPackage,
+    ) -> UIElement | None: ...
+    def input_ready(self, package: ObservationPackage) -> bool: ...
+    def requires_readback(self, target: UIElement) -> bool: ...
+
+
+def _android_target_key(ui: CanonicalUI, element: UIElement) -> tuple | None:
+    if element.resource_id:
+        return (ui.app_id, element.display_id, element.window_id, element.resource_id, element.role)
+    # A native hint is separate from the editable value, unlike text or a transient index.
+    if (not element.hint.strip() or not ui.app_id or not ui.activity
+            or element.display_id is None or element.window_type != 1):
+        return None
+    return ("native_hint", ui.app_id, ui.activity, element.display_id,
+            element.window_id, element.window_type, element.role, element.hint)
+
+
+def _target_ancestors(ui: CanonicalUI, element: UIElement) -> tuple:
+    tree = ui.semantic_tree
+    position = next((i for i, node in enumerate(tree) if node.index == element.index and node.interactable), None)
+    if position is None:
+        return ()
+    parents = {child: i for i, node in enumerate(tree) for child in node.children}
+    path, visited = [], set()
+    while position in parents and position not in visited:
+        visited.add(position)
+        position = parents[position]
+        node = tree[position]
+        path.append((node.role, node.resource_id))
+    return tuple(reversed(path))
+
+
+class AndroidTargetedInputEvidence:
+    def supported_target(self, package: ObservationPackage, index: int) -> UIElement | None:
+        if not package.accepted or not package.index_actionable or not package.ui.capture_complete:
+            return None
+        target = next((node for node in package.ui.elements if node.index == index), None)
+        if target is None or not is_editable(target) or target.window_id is None:
+            return None
+        if target.states.get("password") or target.states.get("enabled") is False or len(target.bounds) != 4:
+            return None
+        x1, y1, x2, y2 = target.bounds
+        if x1 >= x2 or y1 >= y2:
+            return None
+        key = _android_target_key(package.ui, target)
+        if key is None or (not target.resource_id and not _target_ancestors(package.ui, target)):
+            return None
+        matches = [node for node in package.ui.elements if _android_target_key(package.ui, node) == key]
+        return target if len(matches) == 1 else None
+
+    def focused_same_target(
+        self, before: ObservationPackage, target: UIElement, after: ObservationPackage,
+    ) -> UIElement | None:
+        key = _android_target_key(before.ui, target)
+        if key is None or (not target.resource_id and self.supported_target(before, target.index) is None):
+            return None
+        candidates = [node for node in after.ui.elements if _android_target_key(after.ui, node) == key]
+        if len(candidates) != 1:
+            return None
+        candidate = self.supported_target(after, candidates[0].index)
+        if candidate is None or not candidate.states.get("focused"):
+            return None
+        # IME navigation controls have window-local focus. Competing editable
+        # or unknown focused controls still block the write.
+        focused = [node for node in after.ui.elements
+                   if node.states.get("focused") and not node.window_wrapper
+                   and not (editability_evidence(node) == "not_editable"
+                            and node.window_type == 2 and node.window_id is not None
+                            and node.window_id != candidate.window_id)]
+        if len(focused) != 1 or _target_ancestors(before.ui, target) != _target_ancestors(after.ui, candidate):
+            return None
+        return candidate
+
+    def input_ready(self, package: ObservationPackage) -> bool:
+        # Android can report control focus before the IME has an active input connection.
+        interaction = getattr(package, "interaction_state", None)
+        if interaction is not None and interaction.keyboard_visible is True:
+            return True
+        nodes = [*package.ui.semantic_tree, *package.ui.elements]
+        return any(node.window_wrapper and node.window_type == 2 for node in nodes)
+
+    def requires_readback(self, target: UIElement) -> bool:
+        return not target.resource_id
+
+
+ANDROID_TARGETED_INPUT_EVIDENCE = AndroidTargetedInputEvidence()
+
+
+def targeted_input_evidence_for(platform: str) -> TargetedInputEvidence | None:
+    if platform == "android":
+        return ANDROID_TARGETED_INPUT_EVIDENCE
+    return None
 
 
 def focused_target_evidence(

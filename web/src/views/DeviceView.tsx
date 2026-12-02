@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { deviceLabel, getHealth, listDevices } from "@/api/client";
+import type { DeviceInfo } from "@/api/types";
 
 export function DeviceView() {
   useLocale();
@@ -17,6 +18,13 @@ export function DeviceView() {
   const health = useQuery({ queryKey: ["health"], queryFn: getHealth, refetchInterval: 5000 });
 
   const rows = devices.data ?? [];
+  const groups = new Map<string, DeviceInfo[]>();
+  for (const row of rows) {
+    const key = row.desktop_id ? `desktop:${row.desktop_id}` : `device:${row.key}`;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
   const mode = (health.data?.driver as { mode?: string } | undefined)?.mode;
 
   return (
@@ -50,7 +58,7 @@ export function DeviceView() {
           )}
           {!devices.isLoading && rows.length === 0 && (
             <div className="text-xs text-text-mute">
-              — no authorized devices online (`adb devices`)
+              {t("没有在线设备，请到设置连接 Android 或 iPhone。")}
             </div>
           )}
           {rows.length > 0 && (
@@ -65,8 +73,16 @@ export function DeviceView() {
                     <th className="px-2 py-1.5 font-normal">status</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {rows.map((d) => (
+                {Array.from(groups, ([key, group]) => (
+                <tbody key={key}>
+                  {group[0]?.desktop_id && (
+                    <tr className="border-t border-border bg-bg-2">
+                      <th colSpan={5} scope="rowgroup" className="px-2 py-1.5 text-text">
+                        {group[0].desktop_id}
+                      </th>
+                    </tr>
+                  )}
+                  {group.map((d) => (
                     <tr key={d.key} className="border-t border-border">
                       <td className="px-2 py-1.5 text-text">{deviceLabel(d)}</td>
                       <td className="px-2 py-1.5 text-text-mute">{d.driver_id}</td>
@@ -87,6 +103,7 @@ export function DeviceView() {
                     </tr>
                   ))}
                 </tbody>
+                ))}
               </table>
             </div>
           )}

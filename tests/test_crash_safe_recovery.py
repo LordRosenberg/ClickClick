@@ -20,14 +20,14 @@ from shared.recovery_store import RecoveryConflict, RecoveryStore, StaleOwner
 from shared.schemas import Action, ActionResult, AgentState, TaskStatus
 
 
-def setup(tmp_path, *, policy="safe_auto"):
+def setup(tmp_path, *, policy="safe_auto", device_serial="fixture"):
     db = Database(tmp_path / "test.db")
     artifacts = ArtifactStore(tmp_path / "artifacts")
     db.artifacts = artifacts
     state = AgentState(instruction="Go home")
     state.revisable.limits.device_actions = 5
     state.revisable.next_role = "executor"
-    task = db.create_task(state.instruction,state,device_serial="fixture")
+    task = db.create_task(state.instruction,state,device_serial=device_serial)
     store = RecoveryStore(db,artifacts)
     store.enable(task.id,policy)
     return db,artifacts,state,task,store

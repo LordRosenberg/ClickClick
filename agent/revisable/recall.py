@@ -39,6 +39,11 @@ def record_text(kind, row, store=None):
 
 def resolve_source(store, source):
     # A model-written note key must never shadow a program-assigned source ID.
+    desktop = re.fullmatch(r"t([1-9][0-9]{0,8})(?:#([0-9]+))?", source)
+    if desktop:
+        row = store.db.get_agent_record(store.task_id, "tool_result", "desktop", int(desktop[1]))
+        if row is not None:
+            return "tool_result", row, int(desktop[2] or 0)
     canonical = re.fullmatch(r"(note|event|observation|stage|measurement|dialogue|compaction|human_input|user_adjustment|recovery_fact|tool_result):([^@#]+)@([1-9][0-9]*)(?:#([0-9]+))?", source)
     if canonical:
         kind, key, version, offset = canonical.groups()
@@ -114,7 +119,7 @@ def read_history(store, args, ctx, initial_records):
         raise ValueError("Invalid internal history text budget")
     budget = min(budget, text_budget)
     for kind, row, offset in rows:
-        source = source_id(kind, row)
+        source = f"t{row['version']}" if kind == "tool_result" and row["key"] == "desktop" else source_id(kind, row)
         item = {"source": source}
         if kind == "note":
             item["note_key"] = row["key"]

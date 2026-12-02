@@ -109,6 +109,58 @@ async def test_batch_answers_resume_once_and_match_by_question_id(broker, tmp_pa
     # this focused session test checks the resumed provider dialogue itself.
 
 
+async def test_executor_resumes_legacy_catalog_but_enforces_current_device_actions(broker, tmp_path, monkeypatch):
+    from agent.revisable.session import ExecutionSession
+    from agent.revisable.store import TaskStore
+    from agent.session import ExecutorActionCapabilities
+    from shared.artifacts import ArtifactStore
+    from shared.revisable import Plan, Stage
+    from shared.schemas import AgentState
+
+    value, task_id = broker
+    store = TaskStore(value.db, ArtifactStore(tmp_path / "artifacts"), task_id)
+    state = AgentState(instruction="Inspect the device")
+    state.revisable.plan = Plan(current_stage=Stage(goal="Inspect"))
+    caps = ExecutorActionCapabilities.from_metadata({"actions": ["key"], "keys": ["enter", "delete"]})
+    requests = []
+
+    def executor(capabilities):
+        session = ExecutionSession("executor", "test", settings=Settings(_env_file=None), max_total_rounds=5)
+        session.store, session.state = store, state
+        session.human_input = (value, task_id)
+        session.action_capabilities = capabilities
+        session.set_stable_system(render_role_system("executor", hitl_enabled=True))
+        return session
+
+    async def complete(_model, messages, *, tools, **_kwargs):
+        requests.append(tools)
+        if len(requests) == 1:
+            return response("ask_user", question(), "pending-call")
+        assert tools == requests[0]
+        args = {"decision": "act", "summary": "Use the device key", "observation_id": "after-resume"}
+        if len(requests) == 2:
+            return response("submit_executor_step", {**args, "action": {"type": "key", "key": "menu"}}, "invalid")
+        rejected = next(m for m in messages if m.get("tool_call_id") == "invalid")
+        assert json.loads(rejected["content"])["data"]["invalid_fields"] == ["key"]
+        return response("submit_executor_step", {**args, "action": {"type": "key", "key": "enter"}}, "valid")
+
+    monkeypatch.setattr("agent.session.complete", complete)
+    with pytest.raises(HumanInputSuspended):
+        await executor(None).run([], context_state={"active_observation_id": "old"})
+    pending = value.current(task_id)
+    assert value.reply(task_id, answer(pending))
+    updated_executor = executor(caps)
+    resumed = await updated_executor.run([], context_state={"active_observation_id": "after-resume"})
+    assert len(requests) == 3
+    assert resumed.decision.action.key == "enter"
+    assert {record.invocation_id for record in resumed.llm_rounds} == {pending["invocation_id"]}
+    unrecognized = json.loads(json.dumps(requests[0]))
+    unknown_submit = next(tool["function"] for tool in unrecognized if tool["function"]["name"] == "submit_executor_step")
+    unknown_submit["description"] = "Unrecognized terminal definition"
+    with pytest.raises(ValueError, match="continuation tool definition changed"):
+        updated_executor._restore_registry(updated_executor._build_registry({}), unrecognized, legacy_handlers={})
+
+
 def test_owner_takeover_retry_and_binding_loss(broker):
     value, task_id = broker
     binding = value.bind("assistant")

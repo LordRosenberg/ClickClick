@@ -16,20 +16,20 @@ def scan_instruction_for_skill_apps(
     seed_path: Path | str | None = None,
     limit: int = 3,
 ) -> list[str]:
-    """Return ordered App packages mentioned by the task that own Skills."""
+    """Return ordered App IDs mentioned by the task that own Skills."""
     text = (instruction or "").strip().casefold()
     if not text or limit <= 0:
         return []
     lib = library or SkillLibrary()
-    skilled = lib.packages_with_skills()
+    skilled = lib.app_ids_with_skills()
     aliases = alias_seed
     if aliases is None:
         aliases = load_alias_seed_file(seed_path or DEFAULT_APP_ALIAS_SEED_PATH)
     # App names belong to their core skill. Conflicting declarations remain
     # ambiguous and are resolved later through the normal device resolver.
     owners: dict[str, set[str]] = {}
-    for alias, package in aliases.items():
-        owners.setdefault(alias.strip().casefold(), set()).add(package)
+    for alias, app_id in aliases.items():
+        owners.setdefault(alias.strip().casefold(), set()).add(app_id)
     for pack in lib.load_all():
         if pack.kind != "app_core" or not pack.app:
             continue
@@ -39,13 +39,13 @@ def scan_instruction_for_skill_apps(
         for alias in [pack.app, *names]:
             if isinstance(alias, str) and alias.strip():
                 owners.setdefault(alias.strip().casefold(), set()).add(pack.app)
-    aliases = {alias: next(iter(packages)) for alias, packages in owners.items() if len(packages) == 1}
+    aliases = {alias: next(iter(app_ids)) for alias, app_ids in owners.items() if len(app_ids) == 1}
 
     claimed = [False] * len(text)
     matches: list[tuple[int, str]] = []
-    for alias, package in sorted(aliases.items(), key=lambda item: len(item[0]), reverse=True):
+    for alias, app_id in sorted(aliases.items(), key=lambda item: len(item[0]), reverse=True):
         key = alias.casefold()
-        if not key or package not in skilled:
+        if not key or app_id not in skilled:
             continue
         start = 0
         while True:
@@ -61,12 +61,12 @@ def scan_instruction_for_skill_apps(
                 continue
             if not any(claimed[index:end]):
                 claimed[index:end] = [True] * len(key)
-                matches.append((index, package))
+                matches.append((index, app_id))
             start = end
     found: list[str] = []
-    for _index, package in sorted(matches):
-        if package not in found:
-            found.append(package)
+    for _index, app_id in sorted(matches):
+        if app_id not in found:
+            found.append(app_id)
         if len(found) == limit:
             break
     return found

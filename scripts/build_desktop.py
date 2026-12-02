@@ -9,10 +9,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import sys
@@ -27,6 +27,14 @@ from desktop.files import write_json
 from desktop.packaging import application_files
 from desktop.install import runtime_architecture
 from desktop.versions import tag_version
+
+
+GO_IOS_VERSION = "v1.3.2"
+# Digests published with the upstream go-ios release. The macOS asset is universal.
+GO_IOS_ARCHIVES = {
+    "win32": ("go-ios-win.zip", "939c6bcaafed183a92afb9f79cc11b1f935fa6389bfc94d3902e3f52c4dff3fe", "ios.exe"),
+    "darwin": ("go-ios-mac.zip", "100f225bfdd039081bcbdaf45029df3e67032673f3e0ca1fa3c050898c230c57", "ios"),
+}
 
 
 def run(command, **kwargs):
@@ -106,12 +114,73 @@ def device_assets(payload, keyboard_apk, keyboard_source):
             "keyboard_sha256": hashlib.sha256(keyboard_apk.read_bytes()).hexdigest()}
 
 
-def build_payload(destination, *, version, keyboard_apk, keyboard_source):
+def fetch_pinned_go_ios(directory):
+    if sys.platform not in GO_IOS_ARCHIVES or (
+        sys.platform == "win32" and runtime_architecture() != "x86_64"
+    ):
+        raise ValueError("Pinned go-ios asset is unavailable for this build host")
+    archive_name, expected_sha256, binary_name = GO_IOS_ARCHIVES[sys.platform]
+    archive_url = f"https://github.com/danielpaulus/go-ios/releases/download/{GO_IOS_VERSION}/{archive_name}"
+    with urllib.request.urlopen(archive_url, timeout=60) as response:
+        archive = response.read(24 * 1024 * 1024)
+    if hashlib.sha256(archive).hexdigest() != expected_sha256:
+        raise ValueError("go-ios release archive digest mismatch")
+    with ZipFile(BytesIO(archive)) as zipped:
+        binary = zipped.read(binary_name)
+    license_url = f"https://raw.githubusercontent.com/danielpaulus/go-ios/{GO_IOS_VERSION}/LICENSE"
+    with urllib.request.urlopen(license_url, timeout=30) as response:
+        license_text = response.read(65537)
+    if len(license_text) > 65536 or not license_text.startswith(b"MIT License"):
+        raise ValueError("Unable to retrieve go-ios license")
+    directory.mkdir()
+    binary_path = directory / binary_name
+    binary_path.write_bytes(binary)
+    (directory / "LICENSE").write_bytes(license_text)
+    return binary_path, hashlib.sha256(binary).hexdigest()
+
+
+def ios_asset(destination, binary, version, sha256):
+    """Package an explicitly supplied, pinned host binary without signing material."""
+    if binary is None:
+        return {"status": "optional_not_bundled"}
+    if not version or not sha256 or hashlib.sha256(binary.read_bytes()).hexdigest() != sha256:
+        raise ValueError("go-ios requires an exact version and matching SHA256")
+    license_path = binary.with_name("LICENSE")
+    if not license_path.is_file():
+        raise ValueError("go-ios binary must have its upstream LICENSE alongside it")
+    target = destination / "tools/go-ios" / ("ios.exe" if sys.platform == "win32" else "ios")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(binary, target)
+    target.chmod(0o755)
+    license_target = destination / "licenses/go-ios-LICENSE.txt"
+    license_target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(license_path, license_target)
+    return {"version": version, "sha256": sha256, "target": sys.platform + "-" + runtime_architecture()}
+
+
+def native_desktop_asset(destination):
+    if sys.platform != "darwin":
+        return {"platform": sys.platform}
+    architecture = "arm64" if runtime_architecture() == "aarch64" else "x86_64"
+    source = REPO / "driver/native/macos/ClickClickDesktop.swift"
+    target = destination / "tools/native-desktop/ClickClickDesktop"
+    target.parent.mkdir(parents=True)
+    run(["xcrun", "swiftc", "-parse-as-library", "-O", "-target",
+         f"{architecture}-apple-macosx14.0", source, "-o", target])
+    run(["codesign", "--force", "--sign", "-", "--identifier", "com.clickclick.desktop-helper", target])
+    return {"platform": "macos", "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
+
+
+def build_payload(destination, *, version, keyboard_apk, keyboard_source,
+                  go_ios=None, go_ios_version="", go_ios_sha256=""):
     if destination.exists():
         raise ValueError("Build destination must be new; do not overwrite an existing payload")
+    if not (REPO / "web/dist/index.html").is_file():
+        raise ValueError("Missing built Console: run npm run build in web/ before packaging")
+    app_files = application_files(REPO)
     destination.mkdir(parents=True)
     python, info = prepare_runtime(destination / "runtime", destination.parent)
-    for relative in application_files(REPO):
+    for relative in app_files:
         target = destination / "app" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / relative, target)
@@ -122,9 +191,15 @@ def build_payload(destination, *, version, keyboard_apk, keyboard_source):
                                 if not p["id"].startswith(("androidworld", "mobileworld"))]
     write_json(profiles, profile_data)
     assets = device_assets(destination, keyboard_apk, keyboard_source)
+    assets["go_ios"] = ios_asset(destination, go_ios, go_ios_version, go_ios_sha256)
+    assets["native_desktop"] = native_desktop_asset(destination)
     # Private runtime smoke-check: imports use only payload code/dependencies.
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLICKCLICK_") and k not in {"PYTHONPATH", "PYTHONHOME"}}
-    run([python, "-I", "-c", "import desktop.main,control_api.main,mcp,av,tomlkit,pystray,typesafe_sdk,httpx2,sqlite3; sqlite3.connect(':memory:').execute('select 1'); print('payload imports and SQLite OK')"], cwd=destination, env=env)
+    run([python, "-I", "-c",
+         "import desktop.main,control_api.main,mcp,av,tomlkit,pystray,typesafe_sdk,httpx2,sqlite3;"
+         "import evaluation.gui_scripts,evaluation.gui_script_host,evaluation.gui_skill_console_worker;"
+         "sqlite3.connect(':memory:').execute('select 1'); print('payload imports and SQLite OK')"],
+        cwd=destination, env=env)
     env["TIKTOKEN_CACHE_DIR"] = str(destination / "tools/tiktoken")
     run([python, "-I", "-c", "import tiktoken; tiktoken.get_encoding('o200k_base'); tiktoken.get_encoding('cl100k_base')"], env=env)
     versions = run([python, "-c", "import importlib.metadata,json; print(json.dumps({d.metadata['Name']:d.version for d in importlib.metadata.distributions()}))"], env=env, capture_output=True).stdout
@@ -153,6 +228,11 @@ def main():
     p.add_argument("--keyboard-apk", type=Path, required=True)
     p.add_argument("--keyboard-source", type=Path, required=True)
     p.add_argument("--output", type=Path, default=REPO / "dist/desktop")
+    ios_tool = p.add_mutually_exclusive_group()
+    ios_tool.add_argument("--go-ios", type=Path)
+    ios_tool.add_argument("--bundle-go-ios", action="store_true", help="Include the pinned upstream go-ios release")
+    p.add_argument("--go-ios-version", default="")
+    p.add_argument("--go-ios-sha256", default="")
     args = p.parse_args()
     tag_version("desktop-v" + args.version)
     if sys.platform not in {"win32", "darwin"}:
@@ -161,8 +241,12 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="clickclick-build-", dir=args.output) as raw:
         work = Path(raw)
+        if args.bundle_go_ios:
+            args.go_ios, args.go_ios_sha256 = fetch_pinned_go_ios(work / "go-ios")
+            args.go_ios_version = GO_IOS_VERSION
         archive, manifest = build_payload(work / "payload", version=args.version,
-            keyboard_apk=args.keyboard_apk.resolve(), keyboard_source=args.keyboard_source.resolve())
+            keyboard_apk=args.keyboard_apk.resolve(), keyboard_source=args.keyboard_source.resolve(),
+            go_ios=args.go_ios, go_ios_version=args.go_ios_version, go_ios_sha256=args.go_ios_sha256)
         name = f"ClickClick-{args.version}-{manifest['platform']}-{manifest['architecture']}"
         from desktop.icons import write_app_icon
         icon = write_app_icon(work / ("ClickClick.ico" if sys.platform == "win32" else "ClickClick.icns"))

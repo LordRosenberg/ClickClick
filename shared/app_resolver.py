@@ -25,6 +25,7 @@ from shared.schemas import (
 # so this module does not import the driver (avoids a circular dependency).
 ListPackagesFn = Callable[[str | None], Awaitable[list[str]]]
 DescribeDeviceFn = Callable[[str | None], Awaitable[dict[str, str]]]
+ListAppLabelsFn = Callable[[str | None], Awaitable[dict[str, list[str]]]]
 
 _LOGGER = logging.getLogger(__name__)
 DEFAULT_APP_ALIAS_SEED_PATH = Path("shared/app_aliases.json")
@@ -167,6 +168,7 @@ class NameResolver:
         cache_path: str | Path,
         profile_index_path: str | Path | None = None,
         describe_device: DescribeDeviceFn | None = None,
+        list_app_labels: ListAppLabelsFn | None = None,
     ) -> None:
         self._list_packages = list_packages
         self._seed_path = Path(seed_path)
@@ -175,6 +177,7 @@ class NameResolver:
             Path(profile_index_path) if profile_index_path is not None else None
         )
         self._describe_device = describe_device
+        self._list_app_labels = list_app_labels
 
         # Lazy-loaded.
         self._seed: dict[str, list[str]] | None = None
@@ -320,6 +323,16 @@ class NameResolver:
                 aliases_by_package.setdefault(package, []).append((alias, "curated_alias"))
         for alias, package in sorted(cache.items(), key=lambda item: item[0].casefold()):
             aliases_by_package.setdefault(package, []).append((alias, "learned_cache"))
+        if self._list_app_labels is not None:
+            try:
+                labels = await self._list_app_labels(serial)
+            except Exception as exc:  # noqa: BLE001 - optional native discovery source
+                _LOGGER.warning("app-resolver: list_app_labels failed: %s", type(exc).__name__)
+                labels = {}
+            for package, names in labels.items():
+                aliases_by_package.setdefault(package, []).extend(
+                    (name, "installed_label") for name in names if name
+                )
 
         ranked: list[tuple[tuple[int, int, str], dict[str, str]]] = []
         for package in packages:

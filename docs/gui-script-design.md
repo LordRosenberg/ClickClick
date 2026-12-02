@@ -19,6 +19,12 @@ Replay failure → bounded recovery → recheck and resume → evaluate a local 
 
 The script declares its App, revision, parameters, `initial` and `final` conditions, plus an ordered list of steps. Each step contains `before`, `action` and `after`, with optional `blocked_when`, `retry_when` and `timeout_seconds`. Inputs are declared parameters. Automatic mixed authoring currently stops when a recording combines visual taps and parameterized input, preventing a screenshot template from freezing a demonstrated input value.
 
+### Stable conditions and asynchronous results
+
+Recording events supply the action type, order and touch point. The Learner proposes conditions grounded in stable controls, required choices or verified parent-child structure. A normal launch can start from the current App. Incidental home-feed cards, counts and timestamps do not need to become preconditions. Action selectors still require a unique control. A list readiness check can use an observed container and row structure to confirm that at least one item loaded.
+
+If an immediate receipt predates the results, the generator can check the expected state against a permitted later observation, such as the next step’s before frame or a verified terminal observation. Replay waits for the expected result. Visible query text, suggestions and an empty results container are insufficient. Conditions inferred from a terminal observation and drafts with a changed retained path require explicit replay before registration.
+
 ## How replay identifies the target
 
 | Evidence available | How the executor binds the action |
@@ -58,7 +64,9 @@ T1 binds input intent to a script revision, step and attempt. T2 saves the devic
 
 ## Verification and version registration
 
-Explicit replay targets a dedicated Android emulator. It checks the serial, AVD identity and installed App build. The script's initial conditions describe the required state. A launch can open the App if it is part of the script. Before each snapshot-backed verification run, the system restores the entire AVD to the named snapshot and checks the App build and initial state. The Console's fixture uses a separate ADB port and must be invisible to the ordinary task pool. If no fixture is configured or required inputs are unavailable, the downloadable draft remains available for explicit verification.
+**Draft trial.** From task details, select an idle online local Android device, supply parameters and confirm. The Console starts a separate replay task pinned to the current draft hash and displays step results and observations. When regeneration is available, it uses source-task artifacts and applicable review feedback without running the source task again.
+
+**Registration verification.** A dedicated Android emulator checks the serial, AVD identity and installed App build. Each snapshot-backed run restores the same snapshot and verifies the declared state. The script can open the App if it includes a launch step. The fixture uses a separate ADB port and is invisible to the ordinary task pool. Draft-trial results are recorded separately from the independent fixture runs required for registration.
 
 | Path | Evidence required for registration |
 | --- | --- |
@@ -74,4 +82,6 @@ An assisted run can yield App knowledge, such as a verified shortcut to the same
 
 For Skill regression, a setup script prepares the test state. The evaluator checks the case's expected branch conditions and confirms that the business goal is still unmet. It then executes an ordinary ClickClick task with the baseline Skills or exact candidate and checks the result and preservation guards independently on each side. The paired run tests the Skill's effect on the Agent's decisions. See [Skills self-learning](skill-evolution.md) and the [evaluation design](evaluation-design.md).
 
-The visual validation includes live input on Google Clock and Android Files and separately recorded screenshot comparisons. The comparisons include lookalikes, cross-card matches and successful reflow, with wrong taps and abstentions recorded separately. A tree → screenshot → tree task was also drafted, downloaded and replayed on a dedicated Android fixture.
+Recording, draft trials, snapshot-backed verification and version registration currently cover a single Android App. Ordinary iOS and desktop tasks already use the shared observation, action and receipt contract. Bringing the complete script loop to those platforms requires App/build identity, reproducible initial state, device qualification and independent final checks. See the [Computer Use Runtime design](computer-use-runtime.md).
+
+Implementation: [mixed recording](../agent/skills/script_mixed_learning.py), [script runner](../agent/skills/script_runner.py), [generation jobs](../agent/skills/script_generation_jobs.py) and [registration verification](../control_api/script_fixture_verification.py).

@@ -52,7 +52,7 @@ async def _run_local(instruction,settings):
         task_id = await orch.start_task(instruction,device_serial=serial)
         print(task_id)
         task = db.get_task(task_id)
-        if task and task.state and task.state.revisable.stop_reason:
+        if task and task.state and task.state.revisable.stop_reason == "budget_exhausted":
             print(f"{task.state.revisable.stop_reason}: {task.state.revisable.budget_kind}; checkpoint retained")
         return task_id
     finally:

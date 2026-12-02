@@ -716,6 +716,15 @@ def test_android_driver_key_longpress_does_not_change_semantics_on_unsupported(m
     assert res.detail.get("dispatch_uncertain") is True
 
 
+async def test_android_driver_does_not_dispatch_a_key_only_other_devices_support(monkeypatch):
+    async def unexpected_key(*args):
+        pytest.fail("unsupported key was dispatched to Android")
+
+    monkeypatch.setattr("driver.adb.input_keyevent_async", unexpected_key)
+    result = await AndroidDriver().act(Action(type="key", key="escape"))
+    assert not result.success
+
+
 def test_android_driver_back_key_without_duration_uses_normal_keyevent(monkeypatch):
     """`back` action (no duration_ms) → normal keyevent with keycode 4."""
     import asyncio

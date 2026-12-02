@@ -159,6 +159,7 @@ ScriptAction = Annotated[
 ]
 
 Conditions = Annotated[tuple[ScriptCondition, ...], Field(min_length=1, max_length=24, strict=False)]
+EntryConditions = Annotated[tuple[ScriptCondition, ...], Field(max_length=24, strict=False)]
 
 
 class StepConfirmation(_ScriptModel):
@@ -171,7 +172,7 @@ class StepConfirmation(_ScriptModel):
 
 class ScriptStep(_ScriptModel):
     id: Identifier
-    before: Conditions
+    before: EntryConditions
     blocked_when: Conditions | None = None
     action: ScriptAction
     after: Conditions
@@ -181,6 +182,8 @@ class ScriptStep(_ScriptModel):
 
     @model_validator(mode="after")
     def check_object_action(self):
+        if not self.before and self.action.type != "launch":
+            raise ValueError("only a launch may have no before conditions")
         if not isinstance(self.action, (TapAction, VisualTapAction)) or self.action.object is None:
             return self
         if sum(part.role == "control" for part in self.action.object.parts) != 1:
@@ -220,7 +223,7 @@ class GuiScript(_ScriptModel):
     app_id: Identifier
     platform: Literal["android", "ios"] = "android"
     parameters: dict[Identifier, ScriptParameter] = Field(default_factory=dict, max_length=32)
-    initial: Conditions
+    initial: EntryConditions
     steps: tuple[ScriptStep, ...] = Field(min_length=1, max_length=128, strict=False)
     final: Conditions
 
@@ -228,6 +231,8 @@ class GuiScript(_ScriptModel):
     def check_references(self):
         if len({step.id for step in self.steps}) != len(self.steps):
             raise ValueError("script step IDs must be unique")
+        if not self.initial and self.steps[0].action.type != "launch":
+            raise ValueError("only an opening launch may have no initial conditions")
         conditions = [*self.initial, *self.final]
         references = set()
         for step in self.steps:

@@ -187,16 +187,44 @@ class Orchestrator:
         )
         if self.artifacts is not None and self.settings is not None:
             from shared.recovery_store import RecoveryStore
-            RecoveryStore(self.db,self.artifacts).enable(record.id,self.settings.task_recovery_policy)
+            RecoveryStore(self.db,self.artifacts).enable(record.id, self.task_recovery_policy(device_serial))
         await self.run_task(record.id)
         return record.id
+
+    def desktop_execution_for(self, serial):
+        backend = getattr(getattr(self, "desktop_tools", None), "execution", None)
+        return backend if backend is not None and backend.device_id == serial else None
+
+    def task_recovery_policy(self, serial, requested=None):
+        from driver.desktop_target import is_desktop_binding
+
+        if is_desktop_binding(serial) and not getattr(self.desktop_execution_for(serial), "supports_task_recovery", False):
+            return "disabled"
+        return requested or self.settings.task_recovery_policy
 
     async def run_task(
         self, task_id: str, *, max_device_actions=None, max_action_attempts=None,
     ) -> TaskStatus:
         from shared.recovery_runtime import run_owned_task
-        return await run_owned_task(self, task_id, max_device_actions=max_device_actions,
-                                    max_action_attempts=max_action_attempts)
+        status = await run_owned_task(self, task_id, max_device_actions=max_device_actions,
+                                      max_action_attempts=max_action_attempts)
+        if status in {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
+            await self.finish_native_desktop_task(task_id)
+        return status
+
+    async def finish_native_desktop_task(self, task_id):
+        from shared.task_budgets import resumable_budget_failure
+
+        configured = getattr(getattr(self, "desktop_tools", None), "execution", None)
+        if not getattr(configured, "native_workspace", False):
+            return
+        task = self.db.get_task(task_id)
+        if task and configured.device_id == task.device_serial and not resumable_budget_failure(task):
+            try:
+                await configured.finish(task_id)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.traces.write(task_id, kind="system", level=LogLevel.WARN,
+                                  message=f"desktop_workspace_cleanup_pending:{type(exc).__name__}")
 
     async def _run_owned_task(
         self,
@@ -235,8 +263,8 @@ class Orchestrator:
         serial = task.device_serial
         lock = self._device_lock
         if self.driver_pool is not None and serial:
-            owner = self.db.busy_serials().get(serial)
-            if owner is not None and owner != task_id:
+            owner = self.driver_pool.busy_owner(serial, self.db.busy_serials(), excluding_task=task_id)
+            if owner is not None:
                 return self._fail(
                     task_id, state, f"device_busy:{serial}:owned_by:{owner}",
                 )
@@ -285,6 +313,12 @@ class Orchestrator:
         state.revisable.checkpoint_resumable = False
         if self.is_pause_requested(task_id):
             return self._pause(task_id, state)
+        desktop = self.desktop_execution_for(serial)
+        if getattr(desktop, "native_workspace", False):
+            try:
+                await desktop.validate_resume(task_id)
+            except (OSError, RuntimeError, ValueError):
+                return self._fail(task_id, state, "desktop_workspace_unavailable")
         try:
             # Driver construction may sync-connect ADB; keep it off the loop.
             driver = await asyncio.to_thread(self._resolve_driver, serial)
@@ -352,6 +386,9 @@ class Orchestrator:
             if driver is not None:
                 role.driver = driver
 
+        from driver.frame_stream import start_task_frame_stream
+
+        frame_stream = None
         device_date_task: asyncio.Task[str | None] | None = None
         app_build_reads = None
         if getattr(self.settings, "skill_version_audit_enabled", False) and callable(getattr(driver, "read_app_build", None)):
@@ -372,7 +409,10 @@ class Orchestrator:
                     self._read_task_device_date(task_id, date_reader), name=f"device-date-{task_id}",
                 )
             session_starter = getattr(driver, "begin_task_session", None)
-            if callable(session_starter) and not state.recovery:
+            rebind_on_recovery = getattr(driver, "rebind_task_session_on_recovery", False)
+            if callable(session_starter) and (
+                not state.recovery or (rebind_on_recovery and not state.revisable.limits.expired())
+            ):
                 session = await session_starter(task_id)
                 session_status = (
                     str(session.get("status") or "")
@@ -389,8 +429,9 @@ class Orchestrator:
                 self.traces.write(
                     task_id,
                     kind="system",
-                    message=f"task screen-bright lease: {session_status or 'active'}",
+                    message=f"task device session: {session_status or 'active'}",
                 )
+                frame_stream = start_task_frame_stream(driver, task_id)
             if (cancelled := self._soft_cancel_if_requested(task_id, state)) is not None:
                 return cancelled
             return await self._run_loop(
@@ -421,10 +462,12 @@ class Orchestrator:
             if device_date_task is not None and not device_date_task.done():
                 device_date_task.cancel()
                 await asyncio.gather(device_date_task, return_exceptions=True)
+            if frame_stream is not None:
+                await frame_stream.close()
             session_ender = getattr(driver, "end_task_session", None)
             if callable(session_ender) and cleanup_allowed:
                 release_task = asyncio.create_task(
-                    session_ender(task_id), name=f"screen-bright-release-{task_id}"
+                    session_ender(task_id), name=f"device-session-release-{task_id}"
                 )
                 try:
                     release = await asyncio.wait_for(
@@ -442,7 +485,7 @@ class Orchestrator:
                             if release_status == "release_deferred_to_ttl"
                             else LogLevel.INFO
                         ),
-                        message=f"task screen-bright lease cleanup: {release_status}",
+                        message=f"task device session cleanup: {release_status}",
                     )
                 except Exception as exc:  # noqa: BLE001
                     self.traces.write(
@@ -450,7 +493,7 @@ class Orchestrator:
                         kind="system",
                         level=LogLevel.WARN,
                         message=(
-                            "task screen-bright lease cleanup deferred to TTL: "
+                            "task device session cleanup deferred: "
                             f"{str(exc)[:160]}"
                         ),
                     )
@@ -876,7 +919,12 @@ class Orchestrator:
         backend = None
         try:
             async with lock:
-                if task.device_serial and self.db.busy_serials().get(task.device_serial):
+                busy = self.db.busy_serials()
+                owner = (
+                    self.driver_pool.busy_owner(task.device_serial, busy)
+                    if self.driver_pool and task.device_serial else busy.get(task.device_serial)
+                )
+                if owner is not None:
                     return {"ok": False, "reason": "device_busy"}
                 cancelled = lambda: self.is_cancel_requested(task_id)
                 backend = ExplorationBackend(task, db=self.db, artifacts=self.artifacts,

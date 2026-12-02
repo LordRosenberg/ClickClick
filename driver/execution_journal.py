@@ -20,6 +20,36 @@ from shared.schemas import ActionResult
 current_input = ContextVar("durable_driver_input", default=None)
 
 
+async def settle_desktop_input(dispatch, read_receipt, fence, *, timeout, fence_after, poll_interval):
+    """Wait for one dispatch, a definitive receipt, or a fence against late input."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    dispatch_job = asyncio.create_task(dispatch())
+    fence_job = None
+    try:
+        async with asyncio.timeout_at(started + timeout):
+            while True:
+                if loop.time() >= started + fence_after and fence_job is None:
+                    fence_job = asyncio.create_task(fence())
+                for job in (dispatch_job, fence_job):
+                    if job and job.done() and (record := job.result()) and record[0] != "running":
+                        return record
+                if not dispatch_job.done() and loop.time() - started < poll_interval:
+                    await asyncio.wait((dispatch_job,), timeout=poll_interval)
+                    continue
+                record = await read_receipt()
+                if record and record[0] != "running":
+                    return record
+                await asyncio.sleep(poll_interval)
+    except TimeoutError:
+        return None
+    finally:
+        jobs = [job for job in (dispatch_job, fence_job) if job is not None]
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+
+
 class ExecutionJournal:
     def __init__(self, root: Path):
         root = root.resolve()
@@ -249,21 +279,22 @@ class ExecutionJournal:
 
 _job_handle = None
 _job_lock = threading.Lock()
+_job_breakaway = False
 
 
-def ensure_input_job():
+def ensure_input_job(*, allow_breakaway=False):
     with _job_lock:
-        _ensure_input_job()
+        _ensure_input_job(allow_breakaway)
 
 
-def _ensure_input_job():
+def _ensure_input_job(allow_breakaway=False):
     """On Windows, owned child processes die when the runtime is hard-killed.
 
     Assign the runtime before spawning, avoiding the spawn-to-journal crash gap.
     The handle stays open for process lifetime. Existing processes are untouched.
     """
-    global _job_handle
-    if os.name != "nt" or _job_handle is not None:
+    global _job_handle, _job_breakaway
+    if os.name != "nt" or (_job_handle is not None and (not allow_breakaway or _job_breakaway)):
         return
     import ctypes
     from ctypes import wintypes
@@ -283,11 +314,16 @@ def _ensure_input_job():
     kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE,ctypes.c_int,ctypes.c_void_p,wintypes.DWORD]
     kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE,wintypes.HANDLE]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel.CreateJobObjectW(None,None)
+    existing = _job_handle is not None
+    handle = _job_handle if existing else kernel.CreateJobObjectW(None,None)
     limits = Extended()
     limits.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if not handle or not kernel.SetInformationJobObject(handle,9,ctypes.byref(limits),ctypes.sizeof(limits)) or not kernel.AssignProcessToJobObject(handle,kernel.GetCurrentProcess()):
-        if handle:
+    if allow_breakaway:
+        limits.Basic.LimitFlags |= 0x800  # JOB_OBJECT_LIMIT_BREAKAWAY_OK, explicit worker launches only.
+    if (not handle or not kernel.SetInformationJobObject(handle, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            or (not existing and not kernel.AssignProcessToJobObject(handle, kernel.GetCurrentProcess()))):
+        if handle and not existing:
             kernel.CloseHandle(handle)
         raise OSError(ctypes.get_last_error(),"cannot isolate runtime input children")
     _job_handle = handle
+    _job_breakaway = allow_breakaway

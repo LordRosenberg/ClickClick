@@ -2,8 +2,9 @@
 
 import hashlib
 from typing import Literal
+from urllib.parse import unquote
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agent.revisable.store import TaskStore
 from agent.tool_registry import (
@@ -12,6 +13,7 @@ from agent.tool_registry import (
     AgentToolResult,
     AgentToolSpec,
     ToolCategory,
+    ToolStatus,
     redact_value,
 )
 from shared.schemas import AgentState
@@ -116,7 +118,20 @@ def _save_note(store: TaskStore, args: WriteNote, state: AgentState) -> ReadResu
         raise ValueError("Eight material questions are open; update or resolve an existing note")
     if previous is None and len(store.records("note")) >= 64:
         raise ValueError("Note directory full; update an existing note")
+    payload = _merged_note_payload(args, previous)
+    if previous and not args.append:
+        old_payload = {key: value for key, value in previous["payload"].items()
+                       if key not in {"written_step", "stage_id"}}
+        if payload == old_payload:
+            return ReadResult(data={"note_key": args.note_key, "version": previous["version"], "unchanged": True})
+    payload.update(written_step=state.step_number, stage_id=state.revisable.stage_id)
+    record = store.put("note", args.note_key, payload)
+    return ReadResult(data={"note_key": args.note_key, "version": record["version"]})
+
+
+def _merged_note_payload(args: WriteNote, previous: dict | None) -> dict:
     payload = args.model_dump(exclude={"note_key", "append"})
+    old_question = previous["payload"].get("unresolved", "") if previous else ""
     preserved_retained = args.retained is None and previous and previous["payload"].get("retained")
     if preserved_retained:
         payload["retained"] = previous["payload"]["retained"]
@@ -145,14 +160,54 @@ def _save_note(store: TaskStore, args: WriteNote, state: AgentState) -> ReadResu
     for key in ("unresolved", "resolution", "source_refs", "retained"):
         if not payload.get(key):
             payload.pop(key, None)
-    if previous and not args.append:
-        old_payload = {key: value for key, value in previous["payload"].items()
-                       if key not in {"written_step", "stage_id"}}
-        if payload == old_payload:
-            return ReadResult(data={"note_key": args.note_key, "version": previous["version"], "unchanged": True})
-    payload.update(written_step=state.step_number, stage_id=state.revisable.stage_id)
-    record = store.put("note", args.note_key, payload)
-    return ReadResult(data={"note_key": args.note_key, "version": record["version"]})
+    return payload
+
+
+def submitted_note_error(store: TaskStore, notes: list[WriteNote]) -> AgentToolResult | None:
+    """Reject invalid references and merged sizes before deferring note writes to dispatch."""
+    from agent.revisable.recall import resolve_source
+
+    proposed = {}
+    for note in notes:
+        try:
+            for observation_id in note.observation_ids:
+                store.get("observation", observation_id)
+            for reference in note.source_refs:
+                # A later note may cite a note written earlier in the same submission.
+                kind, _, key = reference.partition(":")
+                if reference in proposed or (kind == "note" and unquote(key.split("@", 1)[0]) in proposed):
+                    continue
+                resolve_source(store, reference)
+        except ValueError:
+            return AgentToolResult(
+                status=ToolStatus.INVALID_ARGUMENTS,
+                error="invalid_note_source",
+                summary=(
+                    "No notes or device input were sent. Copy a listed observation or task-history "
+                    "source ID, or leave the optional reference empty, then resubmit."
+                ),
+                data={"recoverable": True, "note_key": note.note_key},
+            )
+        if note.note_key not in proposed:
+            proposed[note.note_key] = store.db.get_agent_record(store.task_id, "note", note.note_key)
+        try:
+            payload = _merged_note_payload(note, proposed[note.note_key])
+        except ValidationError as exc:
+            limits = [
+                {"field": ".".join(map(str, error["loc"])), **(error.get("ctx") or {})}
+                for error in exc.errors(include_input=False, include_url=False)
+            ]
+            return AgentToolResult(
+                status=ToolStatus.INVALID_ARGUMENTS,
+                error="note_capacity_exceeded",
+                summary=(
+                    "The merged note is over its limit. No notes were changed. "
+                    "Split the new facts and their references into another note_key, then resubmit."
+                ),
+                data={"recoverable": True, "note_key": note.note_key, "limits": limits},
+            )
+        proposed[note.note_key] = {"payload": payload}
+    return None
 
 
 def register_memory_tools(

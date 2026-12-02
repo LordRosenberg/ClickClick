@@ -238,6 +238,7 @@ class ObservationBuilder:
         normalize_started = time.monotonic()
         ui = normalize_a11y_tree(
             raw_tree,
+            platform=str(capture.get("platform") or "android"),
             app_id=app_id,
             activity=activity,
             allow_tree_app_fallback=False,
@@ -294,9 +295,11 @@ class ObservationBuilder:
         tree_usable = bool(
             not reasons and mechanical_tree_usable(capture_meta, reasons)
         )
+        input_geometry_valid = capture_meta.get("coordinate_input_compatible") is not False
         tree_index_actionable = bool(
             tree_usable
             and ui.elements
+            and input_geometry_valid
             and capture_meta.get("tree_index_eligible", True) is not False
         )
 
@@ -377,7 +380,8 @@ class ObservationBuilder:
             actionable=bool(
                 tree_index_actionable
                 or (
-                    pixels_decodable
+                    input_geometry_valid
+                    and pixels_decodable
                     and frame_width > 0
                     and frame_height > 0
                 )

@@ -208,8 +208,13 @@ def _node_fact(node):
             "selected": node.states.get("selected")}
 
 
+def _condition_observation_available(script, package) -> bool:
+    return (_observation_id(package) is not None and package.ui.platform == script.platform
+            and bool(package.ui.app_id))
+
+
 def _condition_fact(script, condition, package, values, visual):
-    if _observation_id(package) is None or package.ui.platform != script.platform or not package.ui.app_id:
+    if not _condition_observation_available(script, package):
         return None, None
     if isinstance(condition, AppCondition):
         return package.ui.app_id == condition.app_id, {"app": package.ui.app_id}
@@ -252,6 +257,8 @@ def _condition_fact(script, condition, package, values, visual):
 def check_conditions(script, conditions, package, *, parameters=None, asset_root: Path | None = None,
                      visual_lookup=None, ocr=None) -> bool:
     """Evaluate conditions on one accepted observation. Presence and click identity are separate checks."""
+    if not conditions:
+        return _condition_observation_available(script, package)
     visual = visual_lookup or (lambda frame, template: _match_visual(
         frame, template, asset_root, parameters=parameters, ocr=ocr))
     return all(_condition_fact(script, condition, package, parameters or {}, visual)[0] is True
@@ -274,7 +281,7 @@ def observed_condition_facts(script, conditions, package, *, parameters=None, as
 class _Replay:
     def __init__(self, script, values, driver, transaction, *, cancelled, takeover, takeover_seconds,
                  formal_takeover, checkpoint, poll_seconds, on_observation, on_action, before_dispatch, final_oracle,
-                 asset_root, ocr=None):
+                 asset_root, ocr=None, allow_launch_from_current_app=False):
         self.script = script
         self.script_hash = script_fingerprint(script)
         self.values = MappingProxyType(values)
@@ -290,6 +297,14 @@ class _Replay:
         self.on_action = on_action
         self.before_dispatch = before_dispatch
         self.final_oracle = final_oracle
+        first = script.steps[0]
+        self.flexible_launch = (
+            allow_launch_from_current_app
+            and first.action.type == "launch"
+            and script.initial == first.before
+            and len(first.before) == 1
+            and isinstance(first.before[0], AppCondition)
+        )
         self.asset_root = asset_root
         self.ocr = ocr
         self.visual_frame_id = None
@@ -311,6 +326,9 @@ class _Replay:
 
     def _holds(self, conditions, package):
         return check_conditions(self.script, conditions, package, parameters=self.values, visual_lookup=self._visual)
+
+    def _launch_entry_ready(self, package) -> bool:
+        return self.flexible_launch and _condition_observation_available(self.script, package)
 
     def _business_ids(self, step, package):
         confirmation = step.confirmation
@@ -537,7 +555,7 @@ class _Replay:
                 reason = "before_condition_unsatisfied"
                 if step.blocked_when and self._holds(step.blocked_when, before):
                     return receipt("blocked_condition_observed"), before
-                if self._holds(step.before, before):
+                if self._holds(step.before, before) or (index == 0 and self._launch_entry_ready(before)):
                     if retry_failure is not None and not self._can_retry(index, step, retry_failure, before):
                         return receipt("takeover_retry_condition_changed"), before
                     if step.action.type == "wait":
@@ -781,7 +799,9 @@ class _Replay:
             if start == 0 and self._pending(0) is None:
                 initial_deadline = time.monotonic() + self.script.steps[0].timeout
                 initial, ready = await self._wait_after(
-                    lambda package: _observation_id(package) is not None and self._holds(self.script.initial, package),
+                    lambda package: _observation_id(package) is not None and (
+                        self._holds(self.script.initial, package) or self._launch_entry_ready(package)
+                    ),
                     initial_deadline, await self._observe(initial_deadline),
                 )
                 self.initial_id = _observation_id(initial)
@@ -866,6 +886,7 @@ async def run_gui_script(
     final_oracle=None,
     asset_root: Path | None = None,
     ocr=None,
+    allow_launch_from_current_app: bool = False,
 ) -> ScriptRunResult:
     """Run under a caller-owned device lease. A takeover callback is an explicit opt-in."""
     script = GuiScript.model_validate(script.model_dump())
@@ -879,6 +900,6 @@ async def run_gui_script(
         formal_takeover=formal_takeover, checkpoint=checkpoint, poll_seconds=poll_seconds,
         on_observation=on_observation, on_action=on_action, before_dispatch=before_dispatch,
         final_oracle=final_oracle, asset_root=Path(asset_root) if asset_root is not None else None,
-        ocr=ocr,
+        ocr=ocr, allow_launch_from_current_app=allow_launch_from_current_app,
     )
     return await replay.run()

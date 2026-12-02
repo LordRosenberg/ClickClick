@@ -17,6 +17,11 @@ Historical experiments through October 15, 2026 retain cohort selection, trainin
 Negatives remain visible: a file task had one failure-to-success result without sufficient admission evidence; Calendar did not recover its goal; an efficient GitHub source correctly skipped learning. Removing these outcomes would misrepresent reliability. See stage acceptance (Chinese) (development-repository experiment) and latest MobileWorld records (Chinese) (development-repository experiment) for data and comparison definitions.
 
 
+## Individual run records
+
+- **October 7 learning from an empty library.** Account language used 31 requests and about 7.9 minutes. Language filtering used 62 requests and about 16.9 minutes. Both totals include ordinary replay and environment work. Native analysis and review used 10 and 30 requests respectively, with zero and six compactions, and native cache reads of about 2–3% of input. The tasks differ in complexity and some ordinary request usage is unavailable.
+- **Markor outline shortcut.** A dedicated Android emulator used Markor build 148 and GPT-6.1 Sol. Baseline and candidate both passed independent outcome and two-file preservation checks. Actions fell from five to one and model requests from eleven to six. The low-impact candidate published automatically as `1.0.1`. The record corresponds to OpenSpec acceptance item 14.26 in the development repository.
+
 ## Quantitative follow-up: 2026-10-13
 
 On forty frozen, selected AndroidWorld tasks, an empty library passed 31/40 and the native-generated library passed 33/40: 77.5% to 82.5%, +5 percentage points / +6.45% relative. Four of nine original failures recovered (44.4%); two originally successful tasks failed and remain counted, giving a net gain of two. All nine originally successful tasks with recorded generated-skill activation passed. Activation is not sole-cause proof; these observations do not cover all 116 tasks or estimate stable average rates.

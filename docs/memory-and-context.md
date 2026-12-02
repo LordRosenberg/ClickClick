@@ -130,20 +130,11 @@ Harness applies the following priority in `SummaryVerifier.policy()` for each it
 
 A failing component cannot be canceled by other high support scores. Choice confidence and error-type scores explain issues rather than contributing an average or an independent veto. Legacy `relation` confidence/type thresholds and historical isolated long-source conjunction rules belong to different strategies, not the current facets decision rule.
 
-### Threshold selection and freezing
+### Calibrating decision thresholds
 
-Calibration selects **application decision rules**, without fitting scores to empirical correctness probabilities. Development search and specific error corrections jointly produced the thresholds; one joint grid search did not optimize all four.
+Component, whole-claim and targeted-detail checks have separate rejection thresholds. The support threshold is independent. The higher whole-claim threshold reduces incorrect repairs driven by weak whole-claim signals. Scores drive application decisions, with gray cases kept unverified. Parameter tuning and independent acceptance use separate sets.
 
-- **Samples and labels.** Development records combine historical summaries with complete bound sources and controlled errors. Labels/reasons are checked against source text and withheld from Jev. Once inspected for strategy changes, a held-out set becomes development regression. Historical labels were agent-reviewed without independent human adjudication; corrections preserve original reports.
-- **Component threshold 0.88.** The historical search enumerates 0.50 through 0.98 in 0.02 steps, plus 0.99, comparing whole/component aggregation. It first maximizes the minimum of precision, recall and accuracy, then F1, accuracy and other criteria; ties prefer proximity to a predeclared 0.90 reference. Under the contemporary labels, 128 scorable calibration items yielded 15 detections, zero false corrections and one miss at both 0.86 and 0.88; 0.90 missed four. The tie rule selected 0.88, retained for current components rather than established as uniquely optimal.
-- **Multi-component whole threshold 0.95.** A correct date-interval assertion received a 0.91 whole-error score without a component reaching rejection. A higher whole threshold conservatively avoids weak whole-level rejection overriding component evidence; this is an error-driven choice, not proof of a global optimum.
-- **Target-detail threshold 0.74.** Among 17 member/date development items, the largest correct-item error score was 0.68 and the smallest incorrect-item score was 0.79. Their midpoint, 0.735, became 0.74. That separation describes only those development items.
-- **Support threshold 0.60.** Early relation experiments had a minimum correct-item Choice confidence of 0.63: grid value 0.60 covered those items, while 0.65 made some gray. The current policy retains that support threshold without claiming a fresh joint optimization of all present Noul judgments.
-- **Post-freeze acceptance.** Freeze labels, sources and thresholds before subsequent requests; tuning on their outcomes would invalidate an independent-test claim. In the 20-item parameter-frozen acceptance, all four controlled errors triggered correction and none of sixteen correct items was falsely corrected, but four correct items remained unvalidated gray. Mechanical capacity/cache fixes occurred during acceptance, so this was not a strict blind test of fully frozen code.
-
-Report cohorts separately: the historical facets development pool has 170 items, with subsequent opened 32- and 26-item sets used for development/regression. Core parameter-frozen acceptance has 20 items. The later 44-item long-source combination is known regression and includes earlier items. A separate early relation stage has 248 opened development items with different provenance and policy. These rounds do not sum to a single 250-item independent real-trajectory benchmark, and repeated checks do not enlarge independent sample size.
-
-Grid-search scripts, quality metrics, phase-specific calibration and final acceptance records remain in the development repository; this section documents the current decision rules, threshold rationale and sample limitations. Limited regression scores establish neither production reliability nor task-success gains from summary detection alone.
+[Calibration and validation records](memory-context-experiments.md)
 
 ### Correction, degradation and reuse boundaries
 

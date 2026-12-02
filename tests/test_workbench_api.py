@@ -16,6 +16,34 @@ from shared.steering import SteeringInbox
 from tests.test_task_pause import app
 
 
+async def test_script_activity_preserves_rejection_reason_without_replay(app, monkeypatch):
+    db = app.state.db
+    jobs = app.state.script_generation_jobs
+    from shared.schemas import AgentState
+
+    source = db.create_task("Record a demo", AgentState(instruction="Record a demo", generate_test_script=True))
+    assert jobs.request(source.id)
+    db.update_task(source.id, status=TaskStatus.SUCCEEDED)
+    reason = "Step 2 does not establish the requested result."
+
+    async def reject(task, *, budget, **kwargs):
+        assert budget.max_actions == 0
+        return {"status": "rejected", "reason": "script_reviewer_rejected",
+                "review": {"decision": "reject", "reason": reason}}
+
+    monkeypatch.setattr("agent.skills.script_generation_jobs._author", reject)
+    assert jobs.enqueue(source.id)
+    await asyncio.wait_for(jobs._jobs[source.id], 5)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        base = f"/api/tasks/{source.id}"
+        activity = (await client.get(f"{base}/script-activity")).json()
+        assert activity["generation"]["status"] == "blocked"
+        assert activity["review"] == {"decision": "reject", "reason": reason}
+        assert activity["can_regenerate"] and activity["runs"] == []
+        assert "manual_replay" not in activity
+        assert (await client.get(f"{base}/script-generation/download")).status_code == 404
+
+
 async def test_confirmed_draft_replays_on_owned_device_and_keeps_original_review(app, monkeypatch):
     db = app.state.db
     source = db.create_task("Record a demo")
@@ -66,7 +94,8 @@ async def test_confirmed_draft_replays_on_owned_device_and_keeps_original_review
             await asyncio.wait_for(handle, 10)
         assert (await client.post(path, json=body)).json()["task_id"] == replay_id
         assert len(driver.actions) == 1
-        assert db.get_agent_record(replay_id, "gui_script_run", "binding")["payload"]["fixture"] is None
+        binding = db.get_agent_record(replay_id, "gui_script_run", "binding")["payload"]
+        assert binding["fixture"] is None and binding["replay_options"]["allow_launch_from_current_app"]
         activity = (await client.get(f"{base}/script-activity")).json()
         assert activity["generation"] == generation
         assert activity["review"]["decision"] == "pending"

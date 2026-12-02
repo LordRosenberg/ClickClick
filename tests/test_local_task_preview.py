@@ -448,7 +448,8 @@ async def test_preview_projection_failure_preserves_submission_replay_and_busine
 def test_static_projection_is_cached_only_and_never_creates_driver():
     from control_api.preview import safe_preview_projection
     settings = SimpleNamespace(api_host="127.0.0.1")
-    pool = SimpleNamespace(mode="android", get=forbidden, inventory=forbidden, peek=forbidden)
+    pool = SimpleNamespace(mode="android", get=forbidden, inventory=forbidden, peek=forbidden,
+                           supports_task_preview=lambda key: key == "S")
     task = SimpleNamespace(id="queued-id", device_serial="S")
     value = safe_preview_projection(task, settings=settings, pool=pool, enabled=True, base_url=ORIGIN)
     assert value["preview_url"] == ORIGIN + "/tasks/queued-id/preview"

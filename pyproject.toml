@@ -29,7 +29,16 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.30,<2"]
-desktop = ["mcp>=1.30,<2", "av==14.0.1", "tomlkit>=0.13,<1", "pystray>=0.19.5,<0.20", "psutil>=6,<8", "typesafe-sdk==0.7.2"]
+desktop = [
+  "mcp>=1.30,<2",
+  "av==14.0.1",
+  "tomlkit>=0.13,<1",
+  "pystray>=0.19.5,<0.20",
+  "psutil>=6,<8",
+  "typesafe-sdk==0.7.2",
+  "comtypes>=1.4.8,<2; sys_platform == 'win32'",
+  "python-xlib>=0.33,<1; sys_platform == 'linux'",
+]
 jev = [
   # Separate optional experiment transport; does not require a LiteLLM upgrade.
   "typesafe-sdk==0.7.2",
@@ -44,6 +53,7 @@ decode = [
 
 [project.scripts]
 clickclick-driver = "driver.main:main"
+clickclick-ios = "driver.ios_setup:main"
 clickclick-agent = "agent.main:main"
 clickclick-api = "control_api.main:main"
 clickclick-mcp = "control_api.mcp:main"
@@ -54,7 +64,8 @@ where = ["."]
 include = ["shared*", "driver*", "agent*", "control_api*", "perception*", "desktop*", "evaluation", "evaluation.mobileworld"]
 
 [tool.setuptools.package-data]
-driver = ["vendor/*.jar", "vendor/README.md"]
+driver = ["vendor/*.jar", "vendor/README.md", "native/macos/*.swift"]
+shared = ["app_aliases_ios.json"]
 desktop = ["assets/*.png"]
 
 [tool.pytest.ini_options]

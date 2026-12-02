@@ -42,6 +42,7 @@ def test_event_batch_decoder_is_strict_and_preserves_order():
         "complete_coverage": True, "events": [raw_event],
     })
     assert decoded.events == (_event(),)
+    assert decoded.events[0].interaction_kind == "activate"
     with pytest.raises(Exception, match="strictly ordered"):
         decode_event_batch({
             "schema_version": 1, "oldest_sequence": 2, "current_sequence": 2,

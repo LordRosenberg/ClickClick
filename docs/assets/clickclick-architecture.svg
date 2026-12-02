@@ -1,170 +1,123 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1582" viewBox="0 0 1600 1582" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1348" viewBox="0 0 1600 1348" role="img" aria-labelledby="title desc">
 <title id="title">ClickClick system architecture</title>
-<desc id="desc">MCP and Console connect to task management, the agent harness and device execution. Durable task records feed optional Skill learning and GUI script generation. Verified setup scripts support paired Skill regression.</desc>
+<desc id="desc">Standard tasks and benchmarks enter a shared agent harness with an internal Computer Use Runtime. Task binding selects the environment and an authorized execution backend. Durable records support task recovery, skill learning and GUI scripts.</desc>
 <defs>
 <marker id="control" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9Z" fill="#263449"/></marker>
 <marker id="evidence" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9Z" fill="#287568"/></marker>
 <marker id="optional" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9Z" fill="#80618E"/></marker>
-<marker id="support" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9Z" fill="#263449"/></marker>
 </defs>
-<rect width="1600" height="1582" fill="white"/>
-<text x="40" y="44" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="29" font-weight="700" fill="#263449" text-anchor="start"><tspan x="40" dy="0">CLICKCLICK</tspan></text>
-<text x="255" y="44" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="400" fill="#586575" text-anchor="start"><tspan x="255" dy="0">Agent harness, durable Session and workflow improvement</tspan></text>
-<text x="40" y="78" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="400" fill="#586575" text-anchor="start"><tspan x="40" dy="0">Task execution, durable evidence and reusable knowledge form a continuous loop</tspan></text>
-<rect x="40" y="100" width="220" height="70" rx="6" fill="#F5F8FC" stroke="#263449" stroke-width="1.3"/>
-<text x="56" y="126" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#263449" text-anchor="start"><tspan x="56" dy="0">User</tspan></text>
-<text x="56" y="152" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="56" dy="0">Goals · changes · replies</tspan></text>
-<rect x="310" y="100" width="650" height="70" rx="6" fill="#EDF3FA" stroke="#456B96" stroke-width="1.3"/>
-<text x="326" y="126" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#456B96" text-anchor="start"><tspan x="326" dy="0">PC AI assistant / MCP Client</tspan></text>
-<text x="326" y="152" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="326" dy="0">Delegate tasks · query / control · answer questions</tspan></text>
-<rect x="1100" y="100" width="460" height="70" rx="6" fill="#EEF7F3" stroke="#263449" stroke-width="1.3"/>
-<text x="1116" y="126" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#263449" text-anchor="start"><tspan x="1116" dy="0">Console / browser</tspan></text>
-<text x="1116" y="152" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="1116" dy="0">Tasks, screen, model output and learning results</tspan></text>
-<path d="M260 135H310" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#support)" marker-start="url(#support)"/>
-<path d="M960 135H1100" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#support)" stroke-dasharray="6 5"/>
-<text x="1030" y="122" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" font-weight="400" fill="#586575" text-anchor="middle"><tspan x="1030" dy="0">Link</tspan></text>
-<path d="M650 170V195" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#support)" marker-start="url(#support)"/>
-<text x="670" y="189" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" font-weight="400" fill="#586575" text-anchor="start"><tspan x="670" dy="0">stdio / Streamable HTTP</tspan></text>
-<rect x="40" y="195" width="980" height="55" rx="6" fill="#EDF3FA" stroke="#456B96" stroke-width="1.3"/>
-<text x="56" y="229" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="400" fill="#456B96" text-anchor="start"><tspan x="56" dy="0">MCP server / task interface</tspan></text>
-<text x="320" y="218" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#263449" text-anchor="start"><tspan x="320" dy="0">Readiness · task delegation · progress and history</tspan></text>
-<text x="320" y="240" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#263449" text-anchor="start"><tspan x="320" dy="0">Task control · HITL steering · viewing links</tspan></text>
-<rect x="1100" y="195" width="460" height="55" rx="6" fill="#EDF3FA" stroke="#456B96" stroke-width="1.3"/>
-<text x="1116" y="218" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#263449" text-anchor="start"><tspan x="1116" dy="0">HITL and visualization</tspan></text>
-<text x="1116" y="240" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#263449" text-anchor="start"><tspan x="1116" dy="0">Reply bridge / Console answers · read-only screen</tspan></text>
-<path d="M1350 195V170" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#support)"/>
-<path d="M1020 223H1100" fill="none" stroke="#80618E" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#optional)" marker-start="url(#optional)" stroke-dasharray="6 5"/>
-<text x="1060" y="211" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" font-weight="400" fill="#80618E" text-anchor="middle"><tspan x="1060" dy="0">HITL</tspan></text>
-<path d="M650 250V285" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#support)" marker-start="url(#support)"/>
-<text x="670" y="277" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" font-weight="400" fill="#586575" text-anchor="start"><tspan x="670" dy="0">Tasks / status / control</tspan></text>
-<text x="40" y="277" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="15" font-weight="400" fill="#586575" text-anchor="start"><tspan x="40" dy="0">Local backend · task lifetime is independent of client connections</tspan></text>
-<rect x="40" y="285" width="1520" height="55" rx="6" fill="#F1F6FC" stroke="#456B96" stroke-width="1.3"/>
-<text x="56" y="319" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="400" fill="#456B96" text-anchor="start"><tspan x="56" dy="0">Control API / task management</tspan></text>
-<text x="430" y="319" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="17" font-weight="400" fill="#586575" text-anchor="start"><tspan x="430" dy="0">Lifecycle · device allocation · idempotency · pause / resume · budgets · HITL · progress</tspan></text>
-<path d="M1350 250V285" fill="none" stroke="#80618E" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#optional)" marker-start="url(#optional)" stroke-dasharray="6 5"/>
-<text x="1367" y="277" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" font-weight="400" fill="#80618E" text-anchor="start"><tspan x="1367" dy="0">Questions / replies</tspan></text>
-<g transform="translate(0,-55)">
-<rect x="40" y="430" width="980" height="560" rx="6" fill="#F7FAFE" stroke="#456B96" stroke-width="1.3"/>
-<text x="65" y="471" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="500" fill="#456B96" text-anchor="start"><tspan x="65" dy="0">Agent Harness</tspan></text>
-<path d="M980 395V414H335V495" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
-<text x="365" y="411" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="15" font-weight="400" fill="#586575" text-anchor="start"><tspan x="365" dy="0">Task control</tspan></text>
-<rect x="635" y="495" width="360" height="90" rx="6" fill="white" stroke="#456B96" stroke-width="1.3"/>
-<text x="651" y="524" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="651" dy="0">Model gateway</tspan></text>
-<text x="651" y="551" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="651" dy="0">Select model / protocol by role</tspan><tspan x="651" dy="22">Record calls, tokens and cost</tspan></text>
-<rect x="635" y="605" width="360" height="85" rx="6" fill="white" stroke="#456B96" stroke-width="1.3"/>
-<text x="651" y="634" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="651" dy="0">Live task control</tspan></text>
-<text x="651" y="661" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="651" dy="0">Persist user changes and replies</tspan><tspan x="651" dy="22">Invalidate stale model responses</tspan></text>
-<path d="M635 540H605" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
-<path d="M635 647H605" fill="none" stroke="#80618E" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#optional)" stroke-dasharray="6 5"/>
-<rect x="65" y="495" width="540" height="195" rx="6" fill="#EDF3FA" stroke="#456B96" stroke-width="1.3"/>
-<text x="85" y="527" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="500" fill="#456B96" text-anchor="start"><tspan x="85" dy="0">Role orchestration and replanning</tspan></text>
-<rect x="85" y="548" width="185" height="48" rx="6" fill="white" stroke="#456B96" stroke-width="1.3"/>
-<rect x="400" y="548" width="185" height="48" rx="6" fill="white" stroke="#456B96" stroke-width="1.3"/>
-<text x="177.5" y="580" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="middle"><tspan x="177.5" dy="0">Planner</tspan></text>
-<text x="492.5" y="580" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="middle"><tspan x="492.5" dy="0">Executor</tspan></text>
-<path d="M270 563H400" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<path d="M400 583H270" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<rect x="205" y="614" width="260" height="40" rx="6" fill="#F4EEF7" stroke="#80618E" stroke-width="1.3" stroke-dasharray="6 5"/>
-<text x="335" y="641" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="500" fill="#80618E" text-anchor="middle"><tspan x="335" dy="0">Reviewer · as needed</tspan></text>
-<path d="M177.5 596V632H205" fill="none" stroke="#80618E" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#optional)" stroke-dasharray="6 5"/>
-<path d="M492.5 596V632H465" fill="none" stroke="#80618E" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#optional)" stroke-dasharray="6 5"/>
-<text x="85" y="678" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="17" font-weight="400" fill="#263449" text-anchor="start"><tspan x="85" dy="0">Revise stage plans and roles from execution feedback</tspan></text>
-<rect x="635" y="710" width="360" height="270" rx="6" fill="#EEF7F3" stroke="#287568" stroke-width="1.3"/>
-<text x="651" y="734" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#287568" text-anchor="start"><tspan x="651" dy="0">Context assembly</tspan></text>
-<text x="651" y="756" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="651" dy="0">Task, stage and view for each role</tspan><tspan x="651" dy="19">Separate stable / dynamic content</tspan><tspan x="651" dy="19">Bound history and working memory</tspan></text>
-<path d="M651 800H979" stroke="#D7E2DD" stroke-width="1"/>
-<text x="651" y="824" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#287568" text-anchor="start"><tspan x="651" dy="0">Memory and compaction</tspan></text>
-<text x="651" y="846" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="651" dy="0">Raw traces, notes and summaries</tspan><tspan x="651" dy="19">Compact history; recall originals</tspan><tspan x="651" dy="19">Optional Jev summary fidelity checks</tspan></text>
-<path d="M651 890H979" stroke="#D7E2DD" stroke-width="1"/>
-<text x="651" y="914" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="500" fill="#287568" text-anchor="start"><tspan x="651" dy="0">Progressive skill disclosure</tspan></text>
-<text x="651" y="936" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="651" dy="0">Select by app, device and stage</tspan><tspan x="651" dy="19">Catalog first; deliver role sections</tspan><tspan x="651" dy="19">Record loaded versions and hashes</tspan></text>
-<path d="M635 755H620V675H605" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)"/>
-<rect x="65" y="720" width="540" height="110" rx="6" fill="white" stroke="#456B96" stroke-width="1.3"/>
-<text x="81" y="749" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="81" dy="0">Tool session and execution control</tspan></text>
-<text x="81" y="776" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="81" dy="0">Role-scoped typed tools and bounded sessions</tspan><tspan x="81" dy="22">Bind current observation / target; validate actions</tspan><tspan x="81" dy="22">Handle budgets, cancellation, receipts and errors</tspan></text>
-<rect x="65" y="860" width="540" height="110" rx="6" fill="white" stroke="#456B96" stroke-width="1.3"/>
-<text x="81" y="889" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="81" dy="0">Durability and recovery</tspan></text>
-<text x="81" y="916" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="81" dy="0">Persist intent, receipt and step state in stages</tspan><tspan x="81" dy="22">Resume checkpoints; fence previous execution</tspan><tspan x="81" dy="22">Unknown: no replay; observe afresh and decide</tspan></text>
-<path d="M335 690V720" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
-<path d="M335 830V860" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
-<rect x="1080" y="430" width="480" height="560" rx="6" fill="#EEF7F3" stroke="#287568" stroke-width="1.3"/>
-<text x="1105" y="471" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1105" dy="0">Session / persistent state</tspan></text>
-<text x="1105" y="508" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="17" font-weight="400" fill="#586575" text-anchor="start"><tspan x="1105" dy="0">Durable records and runtime state kept separate</tspan></text>
-<rect x="1105" y="535" width="430" height="135" rx="6" fill="white" stroke="#287568" stroke-width="1.3"/>
-<text x="1121" y="564" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1121" dy="0">Database / SQLite</tspan></text>
-<text x="1121" y="591" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400"><tspan x="1121" dy="0"><tspan fill="#263449">Task state: </tspan><tspan fill="#586575">plan / budgets / checkpoints</tspan></tspan><tspan x="1121" dy="25"><tspan fill="#263449">Working memory: </tspan><tspan fill="#586575">note versions / summary / sources</tspan></tspan><tspan x="1121" dy="25"><tspan fill="#263449">Execution records: </tspan><tspan fill="#586575">intents / receipts / steps / traces</tspan></tspan></text>
-<rect x="1105" y="690" width="430" height="135" rx="6" fill="white" stroke="#287568" stroke-width="1.3"/>
-<text x="1121" y="719" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1121" dy="0">Files / artifact storage</tspan></text>
-<text x="1121" y="746" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400"><tspan x="1121" dy="0"><tspan fill="#263449">Raw interactions: </tspan><tspan fill="#586575">dialogues / model requests / replies</tspan></tspan><tspan x="1121" dy="25"><tspan fill="#263449">Observations: </tspan><tspan fill="#586575">screenshots / UI trees / annotations</tspan></tspan><tspan x="1121" dy="25"><tspan fill="#263449">Recovery: </tspan><tspan fill="#586575">manifests / prompts / skill snapshots</tspan></tspan></text>
-<rect x="1105" y="845" width="430" height="120" rx="6" fill="white" stroke="#287568" stroke-width="1.3"/>
-<text x="1121" y="874" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1121" dy="0">Process memory / runtime state</tspan></text>
-<text x="1121" y="901" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400"><tspan x="1121" dy="0"><tspan fill="#263449">Runtime state: </tspan><tspan fill="#586575">role sessions / current observation</tspan></tspan><tspan x="1121" dy="25"><tspan fill="#263449">Loaded content: </tspan><tspan fill="#586575">skills / prompts / transient caches</tspan></tspan></text>
-<path d="M1320 395V430" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)" marker-start="url(#evidence)"/>
-<text x="1340" y="416" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="15" font-weight="400" fill="#287568" text-anchor="start"><tspan x="1340" dy="0">State / evidence</tspan></text>
-<path d="M1020 785H1080" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)" marker-start="url(#evidence)"/>
-<text x="1050" y="770" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" font-weight="400" fill="#287568" text-anchor="middle"><tspan x="1050" dy="0">R/W</tspan></text>
-</g>
-<rect x="40" y="975" width="1520" height="160" rx="6" fill="#F5F9F7" stroke="#287568" stroke-width="1.3"/>
-<text x="65" y="1004" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="500" fill="#287568" text-anchor="start"><tspan x="65" dy="0">Reliable observation and device execution</tspan></text>
-<rect x="65" y="1017" width="460" height="105" rx="6" fill="white" stroke="#287568" stroke-width="1.3"/>
-<text x="81" y="1046" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="81" dy="0">Observation package and preprocessing</tspan></text>
-<text x="81" y="1073" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="81" dy="0">scrcpy / Collector · time / window alignment</tspan><tspan x="81" dy="22">Normalization / SoM / geometry · freshness</tspan><tspan x="81" dy="22">snapshot / sequence / native detail</tspan></text>
-<rect x="590" y="1027" width="420" height="85" rx="6" fill="#EDF3FA" stroke="#263449" stroke-width="1.3"/>
-<text x="606" y="1056" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="606" dy="0">Android device / emulator</tspan></text>
-<text x="606" y="1083" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="606" dy="0">App state and execution environment</tspan></text>
-<rect x="1075" y="1017" width="460" height="105" rx="6" fill="white" stroke="#287568" stroke-width="1.3"/>
-<text x="1091" y="1046" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1091" dy="0">Action dispatch and receipts</tspan></text>
-<text x="1091" y="1073" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="1091" dy="0">ADB / IME · target / focus / input readback</tspan><tspan x="1091" dy="22">Operation ID dedup · journal / receipts</tspan><tspan x="1091" dy="22">Local or remote Driver</tspan></text>
-<path d="M590 1070H525" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)"/>
-<path d="M1075 1070H1010" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<path d="M335 935V975" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
-<text x="355" y="961" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="15" font-weight="400" fill="#586575" text-anchor="start"><tspan x="355" dy="0">Observation / actions / receipts</tspan></text>
-<rect x="40" y="1160" width="1520" height="45" rx="6" fill="#EDF3FA" stroke="#456B96" stroke-width="1.3"/>
-<text x="65" y="1189" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="400" fill="#456B96" text-anchor="start"><tspan x="65" dy="0">External evaluation</tspan></text>
-<text x="310" y="1189" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="17" font-weight="400" fill="#586575" text-anchor="start"><tspan x="310" dy="0">Official setup / scoring · success rate / P50-P95 / tokens / trace analysis</tspan></text>
-<path d="M800 1135V1160" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)" marker-start="url(#evidence)"/>
-<rect x="40" y="1240" width="1520" height="145" rx="6" fill="#F7FAFE" stroke="#456B96" stroke-width="1.3"/>
-<text x="65" y="1270" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="500" fill="#456B96" text-anchor="start"><tspan x="65" dy="0">Skills self-improvement</tspan></text>
-<text x="395" y="1270" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="395" dy="0">Session trace → independent review → paired regression → Skill library</tspan></text>
-<rect x="65" y="1284" width="280" height="69" rx="6" fill="white" stroke="#263449" stroke-width="1.3"/>
-<text x="81" y="1313" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="81" dy="0">Learner</tspan></text>
-<text x="81" y="1340" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="81" dy="0">Evidence → Skill candidate</tspan></text>
-<rect x="395" y="1284" width="320" height="69" rx="6" fill="white" stroke="#263449" stroke-width="1.3"/>
-<text x="411" y="1313" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="411" dy="0">Independent Skill Reviewer</tspan></text>
-<text x="411" y="1340" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="411" dy="0">Independent context · six review criteria</tspan></text>
-<rect x="765" y="1284" width="310" height="69" rx="6" fill="white" stroke="#263449" stroke-width="1.3"/>
-<text x="781" y="1313" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="781" dy="0">Cases and paired regression</tspan></text>
-<text x="781" y="1340" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="781" dy="0">Verify setup · compare Skill versions</tspan></text>
-<rect x="1125" y="1284" width="410" height="69" rx="6" fill="#EEF7F3" stroke="#287568" stroke-width="1.3"/>
-<text x="1141" y="1313" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1141" dy="0">Skills library / versions</tspan></text>
-<text x="1141" y="1340" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="1141" dy="0">Low impact can auto-publish · review high impact</tspan></text>
-<path d="M345 1318H395" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<path d="M715 1318H765" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<path d="M1075 1318H1125" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)"/>
-<text x="765" y="1375" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="15" font-weight="400" fill="#586575" text-anchor="start"><tspan x="765" dy="0">Reuse cases or generate and verify a setup script</tspan></text>
-<rect x="40" y="1400" width="1520" height="133" rx="6" fill="#F7FCFA" stroke="#287568" stroke-width="1.3"/>
-<text x="65" y="1430" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="500" fill="#287568" text-anchor="start"><tspan x="65" dy="0">GUI scripts</tspan></text>
-<text x="395" y="1430" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="395" dy="0">Setup scripts serve regression · recovery evidence can inform learning</tspan></text>
-<rect x="65" y="1444" width="280" height="69" rx="6" fill="white" stroke="#263449" stroke-width="1.3"/>
-<text x="81" y="1473" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="81" dy="0">Opt-in recording</tspan></text>
-<text x="81" y="1500" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="81" dy="0">Actions, receipts and original frames</tspan></text>
-<rect x="395" y="1444" width="320" height="69" rx="6" fill="white" stroke="#263449" stroke-width="1.3"/>
-<text x="411" y="1473" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="411" dy="0">Generate and review</tspan></text>
-<text x="411" y="1500" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="411" dy="0">Tree and image steps · separate checks</tspan></text>
-<rect x="765" y="1444" width="310" height="69" rx="6" fill="white" stroke="#263449" stroke-width="1.3"/>
-<text x="781" y="1473" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#263449" text-anchor="start"><tspan x="781" dy="0">Replay and check</tspan></text>
-<text x="781" y="1500" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="781" dy="0">Pre/post checks · bounded takeover</tspan></text>
-<rect x="1125" y="1444" width="410" height="69" rx="6" fill="#EEF7F3" stroke="#287568" stroke-width="1.3"/>
-<text x="1141" y="1473" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="21" font-weight="500" fill="#287568" text-anchor="start"><tspan x="1141" dy="0">Verify and register versions</tspan></text>
-<text x="1141" y="1500" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="start"><tspan x="1141" dy="0">Auto-register eligible low-impact revisions</tspan></text>
-<path d="M345 1478H395" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<path d="M715 1478H765" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<path d="M1075 1478H1125" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)"/>
-<path d="M44 1556H95" fill="none" stroke="#263449" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#control)"/>
-<text x="108" y="1562" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#263449" text-anchor="start"><tspan x="108" dy="0">Task control / actions</tspan></text>
-<path d="M365 1556H416" fill="none" stroke="#287568" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#evidence)"/>
-<text x="430" y="1562" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#287568" text-anchor="start"><tspan x="430" dy="0">State / evidence</tspan></text>
-<path d="M650 1556H701" fill="none" stroke="#80618E" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#optional)" stroke-dasharray="6 5"/>
-<text x="715" y="1562" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#80618E" text-anchor="start"><tspan x="715" dy="0">Optional / host-dependent</tspan></text>
-<text x="1560" y="1562" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400" fill="#586575" text-anchor="end"><tspan x="1560" dy="0">Logical modules, not deployment units</tspan></text>
+<rect width="1600" height="1348" fill="white"/>
+<text x="48" y="57" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="35" font-weight="700" fill="#263449">CLICKCLICK</text>
+<text x="288" y="57" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="28" font-weight="400" fill="#586575">System architecture</text>
+<rect x="48" y="92" width="832" height="101" rx="10" fill="#F1F6FC" stroke="#456B96" stroke-width="1.4"/>
+<text x="66" y="122" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Standard task entry</text>
+<text x="66" y="148" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Console / MCP → Control API</text>
+<text x="66" y="171" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Task submission · status and read-only preview</text>
+<rect x="920" y="92" width="632" height="101" rx="10" fill="#F6F1F8" stroke="#80618E" stroke-width="1.4"/>
+<text x="938" y="122" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#80618E">Benchmarks</text>
+<text x="938" y="148" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">AndroidWorld · MobileWorld · OSWorld</text>
+<text x="938" y="171" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Environment setup · models and budgets · independent scoring</text>
+<path d="M464 193V234" fill="none" stroke="#263449" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#control)"/>
+<path d="M1236 193V213H911V234" fill="none" stroke="#80618E" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#optional)" stroke-dasharray="6 5"/>
+<rect x="48" y="234" width="1058" height="553" rx="10" fill="#F1F6FC" stroke="#456B96" stroke-width="1.4"/>
+<text x="72" y="271" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="27" font-weight="600" fill="#456B96">Shared agent harness</text>
+<rect x="72" y="286" width="1010" height="60" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="100" y="324" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="600" fill="#263449">Planner</text>
+<text x="452" y="324" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="600" fill="#263449">Executor</text>
+<text x="799" y="324" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="600" fill="#80618E">Reviewer · on demand</text>
+<path d="M240 316H418" fill="none" stroke="#263449" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
+<path d="M606 316H769" fill="none" stroke="#80618E" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#optional)" stroke-dasharray="6 5"/>
+<rect x="72" y="366" width="488" height="91" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="90" y="396" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Model routing and context</text>
+<text x="90" y="422" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Select models by role and assemble task context</text>
+<text x="90" y="445" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Load skills by application, device and stage</text>
+<rect x="584" y="366" width="498" height="91" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="602" y="396" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Tools and permissions</text>
+<text x="602" y="422" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">GUI, file and command tools by capability</text>
+<text x="602" y="445" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Pre-dispatch validation · permission hooks · HITL</text>
+<rect x="72" y="477" width="488" height="91" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="90" y="507" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Stage progression and replanning</text>
+<text x="90" y="533" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Judge stage progress from device evidence</text>
+<text x="90" y="556" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Advance, replan or review based on results</text>
+<rect x="584" y="477" width="498" height="91" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="602" y="507" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Task lifecycle and recovery</text>
+<text x="602" y="533" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Budgets · pause · checkpoints</text>
+<text x="602" y="556" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Fence prior execution during recovery</text>
+<rect x="72" y="604" width="1010" height="162" rx="10" fill="#EFF7F3" stroke="#287568" stroke-width="1.4"/>
+<text x="96" y="641" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="27" font-weight="600" fill="#287568">Computer Use Runtime</text>
+<rect x="90" y="656" width="312" height="92" rx="10" fill="white" stroke="#287568" stroke-width="1.4"/>
+<text x="108" y="686" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">Observation package</text>
+<text x="108" y="712" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Fresh pixels · optional UI tree</text>
+<text x="108" y="735" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">SoM · geometry · sequences</text>
+<rect x="421" y="656" width="312" height="92" rx="10" fill="white" stroke="#287568" stroke-width="1.4"/>
+<text x="439" y="686" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">Action dispatch and receipts</text>
+<text x="439" y="712" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Target · coordinates · focus checks</text>
+<text x="439" y="735" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Operation ID · journal · receipt</text>
+<rect x="752" y="656" width="312" height="92" rx="10" fill="white" stroke="#287568" stroke-width="1.4"/>
+<text x="770" y="686" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">State verification</text>
+<text x="770" y="712" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Receipt and post-action state</text>
+<text x="770" y="735" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Unknown result · reobserve</text>
+<rect x="1142" y="234" width="410" height="553" rx="10" fill="#EFF7F3" stroke="#287568" stroke-width="1.4"/>
+<text x="1166" y="271" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="27" font-weight="600" fill="#287568">Session and storage</text>
+<rect x="1166" y="286" width="362" height="126" rx="10" fill="white" stroke="#287568" stroke-width="1.4"/>
+<text x="1184" y="316" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">SQLite</text>
+<text x="1184" y="342" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Task state · checkpoints</text>
+<text x="1184" y="365" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Notes · execution receipts</text>
+<rect x="1166" y="449" width="362" height="126" rx="10" fill="white" stroke="#287568" stroke-width="1.4"/>
+<text x="1184" y="479" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">Artifacts</text>
+<text x="1184" y="505" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Traces · screenshots · UI trees</text>
+<text x="1184" y="528" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Recovery manifests · skill snapshots</text>
+<rect x="1166" y="612" width="362" height="126" rx="10" fill="white" stroke="#287568" stroke-width="1.4"/>
+<text x="1184" y="642" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">In-memory runtime state</text>
+<text x="1184" y="668" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Role sessions · current observation</text>
+<text x="1184" y="691" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Runtime cache</text>
+<path d="M1106 501H1142" fill="none" stroke="#287568" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#evidence)" marker-start="url(#evidence)"/>
+<path d="M577 787V819" fill="none" stroke="#263449" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
+<text x="596" y="809" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">DeviceDriver interface</text>
+<rect x="48" y="819" width="1504" height="161" rx="10" fill="#F1F6FC" stroke="#456B96" stroke-width="1.4"/>
+<text x="72" y="856" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="27" font-weight="600" fill="#456B96">Execution target and mode routing</text>
+<text x="1030" y="856" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#80618E">Benchmarks can supply a device adapter directly</text>
+<rect x="72" y="872" width="708" height="91" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="90" y="902" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Execution target</text>
+<text x="90" y="928" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">DriverPool · local or remote devices, including enrolled VMs</text>
+<text x="90" y="951" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Bind one authorized target when the task begins</text>
+<rect x="820" y="872" width="708" height="91" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="838" y="902" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Execution mode</text>
+<text x="838" y="928" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Existing mobile driver · native desktop foreground · optional Cua window</text>
+<text x="838" y="951" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Native and background routes share a desktop input lock</text>
+<path d="M800 980V1012" fill="none" stroke="#263449" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#control)" marker-start="url(#control)"/>
+<rect x="48" y="1012" width="1504" height="163" rx="10" fill="#F1F6FC" stroke="#456B96" stroke-width="1.4"/>
+<text x="72" y="1049" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="27" font-weight="600" fill="#456B96">Device backends</text>
+<rect x="72" y="1065" width="228" height="93" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="90" y="1095" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Android</text>
+<text x="90" y="1121" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">scrcpy / ADB capture</text>
+<text x="90" y="1144" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Collector · ADB / IME</text>
+<rect x="317" y="1065" width="228" height="93" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="335" y="1095" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">iOS</text>
+<text x="335" y="1121" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">WDA capture and input</text>
+<text x="335" y="1144" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Optional MJPEG frames</text>
+<rect x="562" y="1065" width="228" height="93" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="580" y="1095" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Windows</text>
+<text x="580" y="1121" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">UIA · Win32</text>
+<text x="580" y="1144" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Window or display</text>
+<rect x="807" y="1065" width="228" height="93" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="825" y="1095" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">macOS</text>
+<text x="825" y="1121" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">AX · ScreenCaptureKit</text>
+<text x="825" y="1144" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Native window</text>
+<rect x="1052" y="1065" width="228" height="93" rx="10" fill="white" stroke="#456B96" stroke-width="1.4"/>
+<text x="1070" y="1095" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Linux</text>
+<text x="1070" y="1121" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">X11 · optional AT-SPI</text>
+<text x="1070" y="1144" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Native window</text>
+<rect x="1297" y="1065" width="228" height="93" rx="10" fill="white" stroke="#80618E" stroke-width="1.4"/>
+<text x="1315" y="1095" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#80618E">Cua</text>
+<text x="1315" y="1121" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Background window</text>
+<text x="1315" y="1144" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Capture · scoped input</text>
+<rect x="48" y="1211" width="732" height="100" rx="10" fill="#F1F6FC" stroke="#456B96" stroke-width="1.4"/>
+<text x="66" y="1241" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#456B96">Skill self-learning</text>
+<text x="66" y="1267" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Task evidence → candidate → independent review</text>
+<text x="66" y="1290" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Paired Android regression · publication by impact</text>
+<rect x="820" y="1211" width="732" height="100" rx="10" fill="#EFF7F3" stroke="#287568" stroke-width="1.4"/>
+<text x="838" y="1241" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="600" fill="#287568">GUI scripts</text>
+<text x="838" y="1267" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Single Android app · record, draft and verify</text>
+<text x="838" y="1290" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="19" font-weight="400" fill="#586575">Bounded takeover on failure · reusable setup scripts</text>
 </svg>

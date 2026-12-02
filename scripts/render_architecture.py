@@ -1,350 +1,226 @@
-"""Regenerate the bilingual system architecture diagrams."""
+"""Regenerate the bilingual ClickClick architecture overview."""
 from html import escape
 from pathlib import Path
-import re
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "docs/assets/clickclick-architecture.svg"
-OUTPUT_ZH = ROOT / "docs/assets/clickclick-architecture.zh-CN.svg"
-INK, MUTED, BLUE, GREEN, PURPLE = "#263449", "#586575", "#456B96", "#287568", "#80618E"
+ASSETS = ROOT / "docs/assets"
+WIDTH, HEIGHT = 1600, 1348
+INK, MUTED = "#263449", "#586575"
+BLUE, GREEN, PURPLE = "#456B96", "#287568", "#80618E"
+BLUE_BG, GREEN_BG, PURPLE_BG = "#F1F6FC", "#EFF7F3", "#F6F1F8"
 
-ENGLISH = {'用户': 'User',
- 'PC AI 助手 / MCP Client': 'PC AI assistant / MCP Client',
- 'Console / 浏览器': 'Console / browser',
- 'HITL 与可视化': 'HITL and visualization',
- 'Control API / 任务管理': 'Control API / task management',
- '任务 / 状态 / 控制': 'Tasks / status / control',
- '问题 / 回答': 'Questions / replies',
- '状态 / 证据': 'State / evidence',
- 'Android 真机 / 模拟器': 'Android device / emulator',
- '任务控制 / 动作': 'Task control / actions',
- '可选 / 依宿主支持': 'Optional / host-dependent',
- '逻辑模块示意，非进程部署图': 'Logical modules, not deployment units',
- 'Agent Harness、持久 Session 与工作流改进': 'Agent harness, durable Session and workflow improvement',
- '任务执行、证据持久化与知识改进形成闭环': 'Task execution, durable evidence and reusable knowledge form a continuous '
-                        'loop',
- '目标 · 修改 · 回复': 'Goals · changes · replies',
- '交办任务 · 查询 / 控制 · 回答问题': 'Delegate tasks · query / control · answer questions',
- '链接': 'Link',
- 'MCP Server / 任务接口': 'MCP server / task interface',
- '本地后台 · 任务独立于客户端连接': 'Local backend · task lifetime is independent of client connections',
- '生命周期 · 设备分配 · 幂等 · 暂停 / 恢复 · 预算 · HITL · 进度': 'Lifecycle · device allocation · idempotency · '
-                                                'pause / resume · budgets · HITL · progress',
- '任务控制': 'Task control',
- '模型网关': 'Model gateway',
- 'Reviewer · 按需审核': 'Reviewer · as needed',
- 'Session / 持久会话与存储': 'Session / persistent state',
- '可靠观测与设备执行': 'Reliable observation and device execution',
- '观测包与预处理': 'Observation package and preprocessing',
- '应用状态与真实执行环境': 'App state and execution environment',
- '动作派发与回执': 'Action dispatch and receipts',
- '外部评测': 'External evaluation',
- '官方初始化与评分 · 成功率 / P50-P95 / Token / 轨迹分析': 'Official setup / scoring · success rate / P50-P95 / '
-                                            'tokens / trace analysis',
- 'Skills 自学习': 'Skills self-improvement',
- '独立 Skill Reviewer': 'Independent Skill Reviewer',
- '用例与配对回归': 'Cases and paired regression',
- 'Skills 库 / 版本管理': 'Skills library / versions',
- '在线任务控制': 'Live task control',
- '上下文组装': 'Context assembly',
- '稳定前缀与动态内容分离': 'Separate stable / dynamic content',
- '分层记忆与压缩': 'Memory and compaction',
- 'Skills 渐进式披露': 'Progressive skill disclosure',
- '工具会话与执行控制': 'Tool session and execution control',
- '持久化与异常恢复': 'Durability and recovery',
- '进程内存 / 运行副本': 'Process memory / runtime state',
- 'scrcpy / Collector · 时序与窗口对齐': 'scrcpy / Collector · time / window alignment',
- '归一化 / SoM / 几何 · 新鲜度': 'Normalization / SoM / geometry · freshness',
- 'snapshot / sequence / 原生 detail': 'snapshot / sequence / native detail',
- 'ADB / IME · 目标 / 焦点 / 输入读回': 'ADB / IME · target / focus / input readback',
- 'operation ID 去重 · journal / 回执': 'Operation ID dedup · journal / receipts',
- '本机或远程 Driver': 'Local or remote Driver',
- '轨迹证据 → 条件化候选': 'Evidence → Skill candidate',
- '独立上下文 · 六维审核': 'Independent context · six review criteria',
- '验证初态 · 比较新旧 Skill': 'Verify setup · compare Skill versions',
- '低影响可自动发布 · 高影响人工审核': 'Low impact can auto-publish · review high impact',
- '复用用例，缺用例时生成并验证初态准备脚本': 'Reuse cases or generate and verify a setup script',
- 'GUI 脚本': 'GUI scripts',
- '准备脚本给回归复用，接管证据可供 Learner 查证': 'Setup scripts serve regression · recovery evidence can inform learning',
- '按需录制': 'Opt-in recording',
- '动作、回执和原始帧': 'Actions, receipts and original frames',
- '生成并审查': 'Generate and review',
- '图树混合步骤 · 独立结果': 'Tree and image steps · separate checks',
- '回放与校验': 'Replay and check',
- '动作前后核对 · 有界接管': 'Pre/post checks · bounded takeover',
- '复验与版本登记': 'Verify and register versions',
- '通过复验的低影响改动可自动登记': 'Auto-register eligible low-impact revisions',
- '状态查询 · 任务委托 · 进度与历史': 'Readiness · task delegation · progress and history',
- '任务控制 · HITL 介入 · 可视化链接': 'Task control · HITL steering · viewing links',
- '角色编排与重规划': 'Role orchestration and replanning',
- '持久记录与运行副本分离': 'Durable records and runtime state kept separate',
- '数据库 / SQLite': 'Database / SQLite',
- '文件 / 产物存储': 'Files / artifact storage',
- '按角色选择模型与协议': 'Select model / protocol by role',
- '记录调用、Token 与费用': 'Record calls, tokens and cost',
- '持久保存用户修改与问答': 'Persist user changes and replies',
- '指令版本使旧模型响应失效': 'Invalidate stale model responses',
- '阶段计划可修订，按执行反馈切换角色': 'Revise stage plans and roles from execution feedback',
- '按角色组装任务、阶段和观测': 'Task, stage and view for each role',
- '按预算保留历史与工作记忆': 'Bound history and working memory',
- '原始轨迹、笔记、摘要分层保存': 'Raw traces, notes and summaries',
- '压缩旧历史，近期原文可回查': 'Compact history; recall originals',
- '可选 Jev 核验摘要忠实度': 'Optional Jev summary fidelity checks',
- '按应用、设备和阶段筛选技能': 'Select by app, device and stage',
- '先目录后正文，按角色交付': 'Catalog first; deliver role sections',
- '记录实际加载的版本与哈希': 'Record loaded versions and hashes',
- '按角色开放类型化工具与有界会话': 'Role-scoped typed tools and bounded sessions',
- '绑定当前观测与目标，校验动作输入': 'Bind current observation / target; validate actions',
- '统一处理预算、取消、回执与错误': 'Handle budgets, cancellation, receipts and errors',
- '意图、回执、步骤状态分阶段持久化': 'Persist intent, receipt and step state in stages',
- '检查点续跑，代次隔离旧执行': 'Resume checkpoints; fence previous execution',
- '结果未知不重放，取新观测重新决策': 'Unknown: no replay; observe afresh and decide',
- '任务状态': 'Task state',
- '工作记忆': 'Working memory',
- '执行记录': 'Execution records',
- '交互原文': 'Raw interactions',
- '观测产物': 'Observations',
- '恢复正文': 'Recovery',
- '运行副本': 'Runtime state',
- '加载缓存': 'Loaded content',
- '计划 / 预算 / 检查点': 'plan / budgets / checkpoints',
- '笔记版本 / 摘要 / 来源': 'note versions / summary / sources',
- '意图 / 回执 / 步骤 / Trace': 'intents / receipts / steps / traces',
- '对话 / 模型请求与响应': 'dialogues / model requests / replies',
- '截图 / UI 树 / 标注图': 'screenshots / UI trees / annotations',
- '清单 / 提示词 / Skill 快照': 'manifests / prompts / skill snapshots',
- '角色会话 / 当前观测': 'role sessions / current observation',
- 'Skills / 提示词 / 临时数据': 'skills / prompts / transient caches',
- '任务、投屏、模型输出与学习结果': 'Tasks, screen, model output and learning results',
- '宿主桥接 / Console 问答 · 只读投屏': 'Reply bridge / Console answers · read-only screen',
- 'Session 轨迹 → 独立审查 → 配对回归 → Skills 库': 'Session trace → independent review → paired regression → Skill library',
- '观测 / 动作 / 回执': 'Observation / actions / receipts',
- '读写': 'R/W'}
+ENGLISH = {
+    "系统架构": "System architecture",
+    "普通任务入口": "Standard task entry",
+    "任务提交 · 状态与只读预览": "Task submission · status and read-only preview",
+    "基准评测": "Benchmarks",
+    "初态准备 · 模型与预算 · 独立评分": "Environment setup · models and budgets · independent scoring",
+    "共享 Agent Harness": "Shared agent harness",
+    "Reviewer · 按需": "Reviewer · on demand",
+    "模型路由与上下文": "Model routing and context",
+    "按角色选择模型，组装任务和历史": "Select models by role and assemble task context",
+    "按应用、设备与阶段加载 Skills": "Load skills by application, device and stage",
+    "工具与权限": "Tools and permissions",
+    "按能力注册 GUI、文件与命令工具": "GUI, file and command tools by capability",
+    "动作前校验 · 权限 Hook · HITL": "Pre-dispatch validation · permission hooks · HITL",
+    "阶段推进与重规划": "Stage progression and replanning",
+    "依据设备证据判断阶段进度": "Judge stage progress from device evidence",
+    "按结果推进、重规划或复核": "Advance, replan or review based on results",
+    "任务生命周期与恢复": "Task lifecycle and recovery",
+    "预算 · 暂停 · 检查点": "Budgets · pause · checkpoints",
+    "恢复时隔离旧执行": "Fence prior execution during recovery",
+    "Session 与存储": "Session and storage",
+    "任务状态 · 检查点": "Task state · checkpoints",
+    "笔记 · 执行回执": "Notes · execution receipts",
+    "产物": "Artifacts",
+    "轨迹 · 截图 · UI 树": "Traces · screenshots · UI trees",
+    "恢复清单 · Skill 快照": "Recovery manifests · skill snapshots",
+    "内存中的运行副本": "In-memory runtime state",
+    "角色会话 · 当前观测": "Role sessions · current observation",
+    "运行缓存": "Runtime cache",
+    "Computer Use Runtime · 设备交互": "Computer Use Runtime",
+    "观测包": "Observation package",
+    "新鲜截图 · 可选 UI 树": "Fresh pixels · optional UI tree",
+    "SoM · 坐标映射 · 连续帧": "SoM · geometry · sequences",
+    "动作派发与回执": "Action dispatch and receipts",
+    "目标 · 坐标 · 焦点校验": "Target · coordinates · focus checks",
+    "操作 ID · 执行日志 · 回执": "Operation ID · journal · receipt",
+    "状态校验": "State verification",
+    "回执 · 动作后观测": "Receipt and post-action state",
+    "未知结果 · 重新观测再决策": "Unknown result · reobserve",
+    "DeviceDriver 协议": "DeviceDriver interface",
+    "执行目标与方式路由": "Execution target and mode routing",
+    "评测可直接提供设备适配器": "Benchmarks can supply a device adapter directly",
+    "执行目标": "Execution target",
+    "DriverPool · 本机或远程设备，含已接入的独立 VM": "DriverPool · local or remote devices, including enrolled VMs",
+    "任务启动时绑定一个授权目标": "Bind one authorized target when the task begins",
+    "执行方式": "Execution mode",
+    "手机原有驱动 · 原生桌面前台 · 可选 Cua 后台窗口": "Existing mobile driver · native desktop foreground · optional Cua window",
+    "同一桌面的原生与后台入口共享输入锁": "Native and background routes share a desktop input lock",
+    "设备后端": "Device backends",
+    "scrcpy / ADB 截图": "scrcpy / ADB capture",
+    "WDA 图、树与输入": "WDA capture and input",
+    "可选 MJPEG 连续帧": "Optional MJPEG frames",
+    "窗口或授权整屏": "Window or display",
+    "原生窗口": "Native window",
+    "X11 · 可选 AT-SPI": "X11 · optional AT-SPI",
+    "桌面后台窗口": "Background window",
+    "图树与定向输入": "Capture · scoped input",
+    "Skills 自学习": "Skill self-learning",
+    "任务轨迹 → 候选 → 独立审查": "Task evidence → candidate → independent review",
+    "专用 Android 环境配对回归，按影响发布": "Paired Android regression · publication by impact",
+    "GUI 脚本": "GUI scripts",
+    "单 Android App · 按需录制、生成与复验": "Single Android app · record, draft and verify",
+    "失败时支持有界接管，初态脚本可复用": "Bounded takeover on failure · reusable setup scripts",
+}
 
 
 def render_figure(language="en"):
     title, description = (
         ("ClickClick system architecture",
-         "MCP and Console connect to task management, the agent harness and device execution. "
-         "Durable task records feed optional Skill learning and GUI script generation. "
-         "Verified setup scripts support paired Skill regression.")
+         "Standard tasks and benchmarks enter a shared agent harness with an internal Computer Use Runtime. "
+         "Task binding selects the environment and an authorized execution backend. "
+         "Durable records support task recovery, skill learning and GUI scripts.")
         if language == "en" else
         ("ClickClick 系统架构",
-         "MCP 与 Console 接入任务管理、Agent Harness 和设备执行。"
-         "持久任务记录供按需 Skills 自学习和 GUI 脚本生成使用，已验证的准备脚本用于配对回归。")
+         "普通任务和基准评测共用 Agent Harness，其中 Computer Use Runtime 负责设备交互。"
+         "任务绑定选定环境与授权后端，持久记录支持任务恢复、Skills 学习和 GUI 脚本。")
     )
     parts = [
-      '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1582" viewBox="0 0 1600 1582" role="img" aria-labelledby="title desc">',
-      f'<title id="title">{escape(title)}</title>',
-      f'<desc id="desc">{escape(description)}</desc>',
-      '<defs>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" '
+        f'viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-labelledby="title desc">',
+        f'<title id="title">{escape(title)}</title>',
+        f'<desc id="desc">{escape(description)}</desc>',
+        '<defs>',
     ]
-    for name, color in [('control', INK), ('evidence', GREEN), ('optional', PURPLE), ('support', INK)]:
-        parts.append(f'<marker id="{name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9Z" fill="{color}"/></marker>')
-    parts += ['</defs>', '<rect width="1600" height="1582" fill="white"/>']
-    def tr(value):
-        if language == 'en' and re.search('[\u4e00-\u9fff]', value):
-            return ENGLISH[value]
-        return value
-    def text(x, y, value, size=17, color=INK, weight=400, gap=23, anchor='start'):
-        lines = [value] if isinstance(value, str) else value
-        body = ''.join(f'<tspan x="{x}" dy="{0 if i==0 else gap}">{escape(tr(line))}</tspan>' for i,line in enumerate(lines))
-        parts.append(f'<text x="{x}" y="{y}" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="{size}" font-weight="{weight}" fill="{color}" text-anchor="{anchor}">{body}</text>')
-    def rect(x, y, w, h, fill='white', color='#CCD3DC', width=1.3, dash=False):
-        extra=' stroke-dasharray="6 5"' if dash else ''
-        parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="{fill}" stroke="{color}" stroke-width="{width}"{extra}/>')
-    def arrow(d, kind='control', both=False, dash=False):
-        color={'control':INK,'evidence':GREEN,'optional':PURPLE,'support':INK}[kind]
-        extra=f' marker-start="url(#{kind})"' if both else ''
-        if dash: extra += ' stroke-dasharray="6 5"'
-        parts.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#{kind})"{extra}/>')
-    def support(x,y,w,h,title,lines,color=BLUE,fill='#EDF3FA'):
-        rect(x,y,w,h,fill=fill,color=color)
-        text(x+16,y+26,title,20,color,500)
-        text(x+16,y+52,lines,16,MUTED,gap=21)
-    def core_node(x,y,w,h,title,lines,color=BLUE,fill='white'):
-        rect(x,y,w,h,fill,color)
-        text(x+16,y+29,title,21,INK if color==BLUE else color,500)
-        text(x+16,y+56,lines,16,MUTED,gap=22)
-    def storage_node(y,h,title,groups):
-        rect(1105,y,430,h,'white',GREEN)
-        text(1121,y+29,title,21,GREEN,500)
-        rows=[]
-        for i,(label,value) in enumerate(groups):
-            label=escape(tr(label)); value=escape(tr(value))
-            colon=':\u00a0' if language=='en' else '：'
-            rows.append(f'<tspan x="1121" dy="{0 if i==0 else 25}"><tspan fill="{INK}">{label}{colon}</tspan><tspan fill="{MUTED}">{value}</tspan></tspan>')
-        parts.append(f'<text x="1121" y="{y+56}" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="400">'+''.join(rows)+'</text>')
+    arrow_colors = {"control": INK, "evidence": GREEN, "optional": PURPLE}
+    for name, color in arrow_colors.items():
+        parts.append(
+            f'<marker id="{name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" '
+            f'markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9Z" fill="{color}"/></marker>'
+        )
+    parts += ['</defs>', f'<rect width="{WIDTH}" height="{HEIGHT}" fill="white"/>']
 
-    text(40,44,'CLICKCLICK',29,INK,700)
-    text(255,44,'Agent Harness、持久 Session 与工作流改进',25,MUTED)
-    text(40,78,'任务执行、证据持久化与知识改进形成闭环',18,MUTED)
+    def text(x, y, value, size=19, color=INK, weight=400):
+        label = ENGLISH.get(value, value) if language == "en" else value
+        parts.append(
+            f'<text x="{x}" y="{y}" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" '
+            f'font-size="{size}" font-weight="{weight}" fill="{color}">{escape(label)}</text>'
+        )
 
-    support(40,100,220,70,'用户',['目标 · 修改 · 回复'],INK,'#F5F8FC')
-    support(310,100,650,70,'PC AI 助手 / MCP Client',['交办任务 · 查询 / 控制 · 回答问题'])
-    support(1100,100,460,70,'Console / 浏览器',['任务、投屏、模型输出与学习结果'],INK,'#EEF7F3')
-    arrow('M260 135H310','support',both=True)
-    arrow('M960 135H1100','support',dash=True)
-    text(1030,122,'链接',14,MUTED,anchor='middle')
-    arrow('M650 170V195','support',both=True)
-    text(670,189,'stdio / Streamable HTTP',14,MUTED)
+    def rect(x, y, width, height, color=BLUE, fill="white", dash=False):
+        dash_attr = ' stroke-dasharray="6 5"' if dash else ""
+        parts.append(
+            f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="10" fill="{fill}" '
+            f'stroke="{color}" stroke-width="1.4"{dash_attr}/>'
+        )
 
-    rect(40,195,980,55,'#EDF3FA',BLUE)
-    text(56,229,'MCP Server / 任务接口',18,BLUE)
-    text(320,218,'状态查询 · 任务委托 · 进度与历史',16,INK)
-    text(320,240,'任务控制 · HITL 介入 · 可视化链接',16,INK)
-    rect(1100,195,460,55,'#EDF3FA',BLUE)
-    text(1116,218,'HITL 与可视化',20,INK,500)
-    text(1116,240,'宿主桥接 / Console 问答 · 只读投屏',16,INK)
-    arrow('M1350 195V170','support')
-    arrow('M1020 223H1100','optional',both=True,dash=True)
-    text(1060,211,'HITL',14,PURPLE,anchor='middle')
-    arrow('M650 250V285','support',both=True)
-    text(670,277,'任务 / 状态 / 控制',14,MUTED)
-    text(40,277,'本地后台 · 任务独立于客户端连接',15,MUTED)
-    rect(40,285,1520,55,'#F1F6FC',BLUE)
-    text(56,319,'Control API / 任务管理',18,BLUE)
-    text(430,319,'生命周期 · 设备分配 · 幂等 · 暂停 / 恢复 · 预算 · HITL · 进度',17,MUTED)
-    arrow('M1350 250V285','optional',both=True,dash=True)
-    text(1367,277,'问题 / 回答',14,PURPLE)
+    def arrow(path, kind="control", both=False):
+        marker_start = f' marker-start="url(#{kind})"' if both else ""
+        dash = ' stroke-dasharray="6 5"' if kind == "optional" else ""
+        parts.append(
+            f'<path d="{path}" fill="none" stroke="{arrow_colors[kind]}" stroke-width="1.8" '
+            f'stroke-linejoin="round" marker-end="url(#{kind})"{marker_start}{dash}/>'
+        )
 
-    # Most of the central area belongs to Harness internals, rather than learning.
-    parts.append('<g transform="translate(0,-55)">')
-    rect(40,430,980,560,'#F7FAFE',BLUE)
-    text(65,471,'Agent Harness',25,BLUE,500)
-    arrow('M980 395V414H335V495',both=True)
-    text(365,411,'任务控制',15,MUTED)
-    core_node(635,495,360,90,'模型网关',[
-      '按角色选择模型与协议','记录调用、Token 与费用'])
-    core_node(635,605,360,85,'在线任务控制',[
-      '持久保存用户修改与问答','指令版本使旧模型响应失效'])
-    arrow('M635 540H605',both=True)
-    arrow('M635 647H605','optional',dash=True)
+    def card(x, y, width, height, heading, details, color=BLUE, fill="white"):
+        rect(x, y, width, height, color, fill)
+        text(x + 18, y + 30, heading, 22, color, 600)
+        for index, detail in enumerate(details):
+            text(x + 18, y + 56 + index * 23, detail, 19, MUTED)
 
-    rect(65,495,540,195,'#EDF3FA',BLUE)
-    text(85,527,'角色编排与重规划',23,BLUE,500)
-    rect(85,548,185,48,'white',BLUE)
-    rect(400,548,185,48,'white',BLUE)
-    text(177.5,580,'Planner',21,INK,500,anchor='middle')
-    text(492.5,580,'Executor',21,INK,500,anchor='middle')
-    arrow('M270 563H400')
-    arrow('M400 583H270')
-    rect(205,614,260,40,'#F4EEF7',PURPLE,dash=True)
-    text(335,641,'Reviewer · 按需审核',19,PURPLE,500,anchor='middle')
-    arrow('M177.5 596V632H205','optional',dash=True)
-    arrow('M492.5 596V632H465','optional',dash=True)
-    text(85,678,'阶段计划可修订，按执行反馈切换角色',17,INK)
+    def section(x, y, width, height, heading, color, fill):
+        rect(x, y, width, height, color, fill)
+        text(x + 24, y + 37, heading, 27, color, 600)
 
-    # A single supporting panel avoids a web of edges between input capabilities.
-    rect(635,710,360,270,'#EEF7F3',GREEN)
-    for i,(heading,lines) in enumerate([
-      ('上下文组装',[
-        '按角色组装任务、阶段和观测','稳定前缀与动态内容分离',
-        '按预算保留历史与工作记忆']),
-      ('分层记忆与压缩',[
-        '原始轨迹、笔记、摘要分层保存','压缩旧历史，近期原文可回查',
-        '可选 Jev 核验摘要忠实度']),
-      ('Skills 渐进式披露',[
-        '按应用、设备和阶段筛选技能','先目录后正文，按角色交付',
-        '记录实际加载的版本与哈希']),
-    ]):
-        section_y=710+i*90
-        text(651,section_y+24,heading,20,GREEN,500)
-        text(651,section_y+46,lines,16,MUTED,gap=19)
-        if i<2: parts.append(f'<path d="M651 {section_y+90}H979" stroke="#D7E2DD" stroke-width="1"/>')
-    arrow('M635 755H620V675H605','evidence')
+    text(48, 57, "CLICKCLICK", 35, INK, 700)
+    text(288, 57, "系统架构", 28, MUTED)
 
-    core_node(65,720,540,110,'工具会话与执行控制',[
-      '按角色开放类型化工具与有界会话',
-      '绑定当前观测与目标，校验动作输入',
-      '统一处理预算、取消、回执与错误'])
-    core_node(65,860,540,110,'持久化与异常恢复',[
-      '意图、回执、步骤状态分阶段持久化',
-      '检查点续跑，代次隔离旧执行',
-      '结果未知不重放，取新观测重新决策'])
-    arrow('M335 690V720',both=True)
-    arrow('M335 830V860',both=True)
+    card(48, 92, 832, 101, "普通任务入口", (
+        "Console / MCP → Control API", "任务提交 · 状态与只读预览",
+    ), BLUE, BLUE_BG)
+    card(920, 92, 632, 101, "基准评测", (
+        "AndroidWorld · MobileWorld · OSWorld", "初态准备 · 模型与预算 · 独立评分",
+    ), PURPLE, PURPLE_BG)
+    arrow("M464 193V234")
+    arrow("M1236 193V213H911V234", "optional")
 
-    rect(1080,430,480,560,'#EEF7F3',GREEN)
-    text(1105,471,'Session / 持久会话与存储',25,GREEN,500)
-    text(1105,508,'持久记录与运行副本分离',17,MUTED)
-    storage_node(535,135,'数据库 / SQLite',[
-      ('任务状态','计划 / 预算 / 检查点'),
-      ('工作记忆','笔记版本 / 摘要 / 来源'),
-      ('执行记录','意图 / 回执 / 步骤 / Trace')])
-    storage_node(690,135,'文件 / 产物存储',[
-      ('交互原文','对话 / 模型请求与响应'),
-      ('观测产物','截图 / UI 树 / 标注图'),
-      ('恢复正文','清单 / 提示词 / Skill 快照')])
-    storage_node(845,120,'进程内存 / 运行副本',[
-      ('运行副本','角色会话 / 当前观测'),
-      ('加载缓存','Skills / 提示词 / 临时数据')])
-    arrow('M1320 395V430','evidence',both=True)
-    text(1340,416,'状态 / 证据',15,GREEN)
-    arrow('M1020 785H1080','evidence',both=True)
-    text(1050,770,'读写',14,GREEN,anchor='middle')
-    parts.append('</g>')
+    section(48, 234, 1058, 553, "共享 Agent Harness", BLUE, BLUE_BG)
+    rect(72, 286, 1010, 60)
+    text(100, 324, "Planner", 23, INK, 600)
+    text(452, 324, "Executor", 23, INK, 600)
+    text(799, 324, "Reviewer · 按需", 23, PURPLE, 600)
+    arrow("M240 316H418", both=True)
+    arrow("M606 316H769", "optional")
 
-    rect(40,975,1520,160,'#F5F9F7',GREEN)
-    text(65,1004,'可靠观测与设备执行',25,GREEN,500)
-    core_node(65,1017,460,105,'观测包与预处理',[
-      'scrcpy / Collector · 时序与窗口对齐',
-      '归一化 / SoM / 几何 · 新鲜度',
-      'snapshot / sequence / 原生 detail'],GREEN)
-    core_node(590,1027,420,85,'Android 真机 / 模拟器',[
-      '应用状态与真实执行环境'],INK,'#EDF3FA')
-    core_node(1075,1017,460,105,'动作派发与回执',[
-      'ADB / IME · 目标 / 焦点 / 输入读回',
-      'operation ID 去重 · journal / 回执',
-      '本机或远程 Driver'],GREEN)
-    arrow('M590 1070H525','evidence')
-    arrow('M1075 1070H1010')
-    arrow('M335 935V975',both=True)
-    text(355,961,'观测 / 动作 / 回执',15,MUTED)
+    card(72, 366, 488, 91, "模型路由与上下文", (
+        "按角色选择模型，组装任务和历史", "按应用、设备与阶段加载 Skills",
+    ))
+    card(584, 366, 498, 91, "工具与权限", (
+        "按能力注册 GUI、文件与命令工具", "动作前校验 · 权限 Hook · HITL",
+    ))
+    card(72, 477, 488, 91, "阶段推进与重规划", (
+        "依据设备证据判断阶段进度", "按结果推进、重规划或复核",
+    ))
+    card(584, 477, 498, 91, "任务生命周期与恢复", (
+        "预算 · 暂停 · 检查点", "恢复时隔离旧执行",
+    ))
 
-    rect(40,1160,1520,45,'#EDF3FA',BLUE)
-    text(65,1189,'外部评测',18,BLUE)
-    text(310,1189,'官方初始化与评分 · 成功率 / P50-P95 / Token / 轨迹分析',17,MUTED)
-    arrow('M800 1135V1160','evidence',both=True)
+    section(72, 604, 1010, 162, "Computer Use Runtime · 设备交互", GREEN, GREEN_BG)
+    card(90, 656, 312, 92, "观测包", (
+        "新鲜截图 · 可选 UI 树", "SoM · 坐标映射 · 连续帧",
+    ), GREEN)
+    card(421, 656, 312, 92, "动作派发与回执", (
+        "目标 · 坐标 · 焦点校验", "操作 ID · 执行日志 · 回执",
+    ), GREEN)
+    card(752, 656, 312, 92, "状态校验", (
+        "回执 · 动作后观测", "未知结果 · 重新观测再决策",
+    ), GREEN)
 
-    # Keep learning and script replay in separate lanes outside ordinary execution.
-    rect(40,1240,1520,145,'#F7FAFE',BLUE)
-    text(65,1270,'Skills 自学习',23,BLUE,500)
-    text(395,1270,'Session 轨迹 → 独立审查 → 配对回归 → Skills 库',16,MUTED)
-    core_node(65,1284,280,69,'Learner',['轨迹证据 → 条件化候选'],INK)
-    core_node(395,1284,320,69,'独立 Skill Reviewer',['独立上下文 · 六维审核'],INK)
-    core_node(765,1284,310,69,'用例与配对回归',['验证初态 · 比较新旧 Skill'],INK)
-    core_node(1125,1284,410,69,'Skills 库 / 版本管理',[
-      '低影响可自动发布 · 高影响人工审核'],GREEN,'#EEF7F3')
-    arrow('M345 1318H395')
-    arrow('M715 1318H765')
-    arrow('M1075 1318H1125','evidence')
-    text(765,1375,'复用用例，缺用例时生成并验证初态准备脚本',15,MUTED)
+    section(1142, 234, 410, 553, "Session 与存储", GREEN, GREEN_BG)
+    card(1166, 286, 362, 126, "SQLite", ("任务状态 · 检查点", "笔记 · 执行回执"), GREEN)
+    card(1166, 449, 362, 126, "产物", ("轨迹 · 截图 · UI 树", "恢复清单 · Skill 快照"), GREEN)
+    card(1166, 612, 362, 126, "内存中的运行副本", ("角色会话 · 当前观测", "运行缓存"), GREEN)
+    arrow("M1106 501H1142", "evidence", both=True)
+    arrow("M577 787V819", both=True)
+    text(596, 809, "DeviceDriver 协议", 19, MUTED)
 
-    rect(40,1400,1520,133,'#F7FCFA',GREEN)
-    text(65,1430,'GUI 脚本',23,GREEN,500)
-    text(395,1430,'准备脚本给回归复用，接管证据可供 Learner 查证',16,MUTED)
-    core_node(65,1444,280,69,'按需录制',['动作、回执和原始帧'],INK)
-    core_node(395,1444,320,69,'生成并审查',['图树混合步骤 · 独立结果'],INK)
-    core_node(765,1444,310,69,'回放与校验',['动作前后核对 · 有界接管'],INK)
-    core_node(1125,1444,410,69,'复验与版本登记',['通过复验的低影响改动可自动登记'],GREEN,'#EEF7F3')
-    arrow('M345 1478H395')
-    arrow('M715 1478H765')
-    arrow('M1075 1478H1125','evidence')
+    section(48, 819, 1504, 161, "执行目标与方式路由", BLUE, BLUE_BG)
+    text(1030, 856, "评测可直接提供设备适配器", 19, PURPLE)
+    card(72, 872, 708, 91, "执行目标", (
+        "DriverPool · 本机或远程设备，含已接入的独立 VM", "任务启动时绑定一个授权目标",
+    ))
+    card(820, 872, 708, 91, "执行方式", (
+        "手机原有驱动 · 原生桌面前台 · 可选 Cua 后台窗口", "同一桌面的原生与后台入口共享输入锁",
+    ))
+    arrow("M800 980V1012", both=True)
 
-    arrow('M44 1556H95')
-    text(108,1562,'任务控制 / 动作',16)
-    arrow('M365 1556H416','evidence')
-    text(430,1562,'状态 / 证据',16,GREEN)
-    arrow('M650 1556H701','optional',dash=True)
-    text(715,1562,'可选 / 依宿主支持',16,PURPLE)
-    text(1560,1562,'逻辑模块示意，非进程部署图',16,MUTED,anchor='end')
-    return '\n'.join(parts+['</svg>'])+'\n'
+    section(48, 1012, 1504, 163, "设备后端", BLUE, BLUE_BG)
+    backends = [
+        ("Android", ("scrcpy / ADB 截图", "Collector · ADB / IME")),
+        ("iOS", ("WDA 图、树与输入", "可选 MJPEG 连续帧")),
+        ("Windows", ("UIA · Win32", "窗口或授权整屏")),
+        ("macOS", ("AX · ScreenCaptureKit", "原生窗口")),
+        ("Linux", ("X11 · 可选 AT-SPI", "原生窗口")),
+        ("Cua", ("桌面后台窗口", "图树与定向输入")),
+    ]
+    for index, (heading, details) in enumerate(backends):
+        color = PURPLE if heading == "Cua" else BLUE
+        card(72 + index * 245, 1065, 228, 93, heading, details, color)
+
+    card(48, 1211, 732, 100, "Skills 自学习", (
+        "任务轨迹 → 候选 → 独立审查", "专用 Android 环境配对回归，按影响发布",
+    ), BLUE, BLUE_BG)
+    card(820, 1211, 732, 100, "GUI 脚本", (
+        "单 Android App · 按需录制、生成与复验", "失败时支持有界接管，初态脚本可复用",
+    ), GREEN, GREEN_BG)
+
+    return "\n".join(parts + ["</svg>"]) + "\n"
 
 
 def main():
-    for language, output in (("en", OUTPUT), ("zh-CN", OUTPUT_ZH)):
-        output.parent.mkdir(parents=True, exist_ok=True)
+    for language, suffix in (("en", ""), ("zh-CN", ".zh-CN")):
+        output = ASSETS / f"clickclick-architecture{suffix}.svg"
         output.write_text(render_figure(language), encoding="utf-8")
         print(output)
 

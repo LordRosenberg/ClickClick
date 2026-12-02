@@ -22,7 +22,7 @@ Android 版本审查需主动开启。设置 `CLICKCLICK_SKILL_VERSION_AUDIT_ENA
 
 ## 显式启动 Skills 自学习
 
-在已结束任务的详情中打开「Skills 自学习」，确认模型开销上限和测试设备操作授权。Console 向 `POST /api/tasks/{task_id}/learn` 发送以下请求。
+在已结束任务的详情中打开「Skills 自学习」，确认模型开销上限和所选设备的操作授权。Console 调用 `POST /api/tasks/{task_id}/learn`。下例选择专用模拟器回归。
 
 ```json
 {
@@ -39,7 +39,7 @@ Android 版本审查需主动开启。设置 `CLICKCLICK_SKILL_VERSION_AUDIT_ENA
 
 配对回归通过 `CLICKCLICK_SKILL_LOOP_FIXTURE_JSON` 配置专用模拟器和独立的 ADB 服务，也可读取与原录制任务绑定且可核验的脚本接管线索。后台选择一项经过独立审查的 App 技能新增或修订，优先复用已验证用例，缺少用例时补录并验证初态准备脚本。配对试验使用同一 App 构建、复原后的初态和任务条件。报告绑定候选正文、基线库与实际加载的 Skill 指南。通过发布校验后，符合条件的单 App 工作流低影响改动可自动发布，已验证的高影响改动进入待审批。证据不足或验证失败时保留生效版本。 [Skills 自学习详设](skill-evolution.zh-CN.md) · [GUI 脚本详设](gui-script-design.zh-CN.md)
 
-API 调用方省略 `run_regression` 或传 `false` 时，走原有的手动研究入口。该入口仍使用任务条件化 Learner 和独立 Reviewer，保留设备互斥、取消、环境变化记录与清理约束。符合条件的结果进入本地待审批队列。两个入口均核对声明所需的证据与版本绑定。
+Console 默认选择「在原任务设备上学习」，发送 `run_regression: false`。API 调用方也可省略该字段。该入口保留设备互斥、取消、环境变化记录和清理约束，符合条件的候选进入本地待审批。自动发布仅适用于通过配对回归和影响校验的精确候选。工作流版本审查、快照回归和自动发布闭环当前覆盖 Android。
 
 ## 官方后台闭环
 

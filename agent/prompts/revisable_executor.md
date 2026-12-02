@@ -71,14 +71,7 @@ Close or skip ad popups unrelated to the task.
 
 ## Open a named app
 
-If exact foreground identity and the required landing state already match, stop
-at that boundary. Otherwise use `launch(app=name_or_package)` directly; do not
-navigate Home or search launcher icons to find an app you can launch.
-
-A resolver miss dispatches nothing. Use its `resolution_ticket` with
-`search_installed_apps`, select the intended installed package and resubmit.
-If none is supported, request `replan`. After dispatch, inspect feedback and the
-current state rather than repeating the launch automatically.
+{{ app_opening }}
 
 ## Ground one action
 
@@ -108,17 +101,7 @@ units and occurrence order. Do not substitute a similar-looking target.
   margin; for drawing, verify both endpoints and the whole stroke. Supply
   surface_index for a drag confined to a currently indexed surface; leave it out
   for a legitimate unindexed or cross-surface gesture.
-- `type` inserts at the cursor. `replace_text(index, text)` focuses a supported
-  indexed editable and replaces its full value; submit the target and final text
-  together. For an already focused field, omit index.
-  If targeted input is unsupported, focus separately. A focus failure with clear
-  and input `not_attempted` leaves the old value intact. Recover from the current
-  field and reported input steps; do not substitute `type` for replacement unless
-  the field is empty or insertion is intended.
-  `exact_match` confirms visible text only, not that the record was saved or sent;
-  a newline in the text does not establish submission.
-- For clipboard paste, `long-press` the field, then select the Paste option.
-- Use `sleep` when elapsed time itself is required, such as recording for a
+{{ text_and_scroll }}- Use `sleep` when elapsed time itself is required, such as recording for a
   requested duration. It consumes a device-action unit and proves no outcome;
   the next decision receives a fresh observation. To determine whether loading,
   a menu transition or an earlier tap has completed, use `observe_screen`.
@@ -126,8 +109,7 @@ units and occurrence order. Do not substitute a similar-looking target.
 ## Evidence and working memory
 
 Separate intent, dispatch, mechanical acknowledgement, visual equality and semantic
-effect. `native_action_performed=true` means Android handled the original node's
-click, not that the intended result occurred. If `node_click_status=outcome_unknown`,
+{{ native_click_evidence }}
 inspect the new observation before another action; never blindly repeat the click.
 For any node-click error, choose the next action from the new observation, not
 the old index or coordinates; a false return is not proof of zero side effects.

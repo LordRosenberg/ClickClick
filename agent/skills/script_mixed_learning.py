@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from agent.revisable.recall import source_id
 from agent.revisable.store import TaskStore
@@ -21,7 +21,7 @@ from agent.skills.learner import resolve_learner_model
 from agent.skills.learning import LearningBudget, LearningStopped
 from agent.skills.script_learning import (
     _Evidence, _Frame, _Reject, _ask_recording_reply, _bind_native_inputs, _check_conditions, _check_native_action, _check_source_task,
-    _default_budget, _frame, _matches, _reject_input_literals, _result, _review_candidate, _trace,
+    _condition_matches, _condition_present, _default_budget, _frame, _matches, _reject_input_literals, _result, _review_candidate, _trace,
 )
 from agent.skills.script_schema import (
     AppCondition, GuiScript, Identifier, ScriptAction, ScriptParameter, ScriptStep, SemanticSelector, TargetCondition,
@@ -42,20 +42,41 @@ Omit incidental popup handling and the recovery actions it made necessary when t
 goal is still covered. A follow-up that only repairs a truncated reply or asks again for
 content that the first submitted request already covered is recovery. Omit its input and send
 together. Keep genuine follow-ups that add a task requirement or depend on an earlier result.
-For a gap, after_observation may name the next retained action's before source and after must
-match that frame. Choose the recording mode per event. For a native indexed control use mode tree.
-An observed tap_xy lacks an exact tree binding and must use mode visual. For these visual
-steps only return event and mode; the visual stage of the Script Author will bind the demonstrated point.
-A leading launch uses mode launch without action or before fields.
+When the immediate effect frame does not show the expected state, after_observation may name
+the supplied inferred_after_source. Ground after in that exact frame. A later frame supports
+an expected replay condition, not a claim about what the original action immediately did.
+For a search or other asynchronous result, use a result or explicit completion state visible in the
+evidence. The entry page, query text, tabs, and loading indicators alone do not establish completion.
+Use timeout_seconds up to 120 where the script needs extra time to observe that state.
+The host takes the action and mode from the supplied event. Do not return action,
+mode, coordinates, scroll direction, or press duration. For an observed visual event return only
+its ID as event. The host binds the demonstrated point.
 
-For each tree step supply action, before, and after. For back, the action is exactly
-{"type":"back"}. For scroll, the action has only type and the recorded direction. These
-actions have no target. A tap, long_press, type or replace_text must uniquely select the
-actually used control. Use literal resource_id, text, desc, hint, role, or a verifiable
+For each step assess what must already be true before dispatch and what observable effect must be
+true before continuing. Distinguish task prerequisites and dependencies on previous actions from
+incidental facts in the recorded frame, such as an unrelated foreground app, a popup, or stale content.
+For launch the host opens the exact app observed after the action. Leave before empty for a normal
+launch that can start from any current screen. If the task requires a specific in-app starting state
+even before launch, include an observable before check or skip if unsupported. Never make the
+previous foreground app a launch prerequisite just because it was observed. For a launch followed
+by a tree action, use after to check the screen or control that the next action needs. Use the
+supplied inferred_after_source if the launch receipt was captured before that screen became ready.
+Use the minimum stable evidence needed for that state, such as the next retained action's control
+or a selected tab. Mentally vary the screen's ordinary content: unrelated recommendation cards,
+titles, authors, counts, timestamps and suggestions will change between runs. Omit them from all
+conditions unless the task or action actually depends on that exact content. For a search following
+launch, the relevant search entry and any required tab can establish readiness even as the feed changes.
+
+For a tap, long_press, type or replace_text use the supplied recorded_target or propose target
+if it is missing. Include a before check when the target alone cannot identify the required screen,
+object state, or prior choice. For scroll and back always include the page state those actions assume.
+A proposed target must uniquely
+select the actually used control. Use literal resource_id, text, desc, hint, role, or a verifiable
 ancestor. Never copy the index, infer a label, or use a role alone. Each condition must
-be a positive target_present object with a unique selector.
-The first step's before conditions must witness any starting screen, selected tab or
-field value specified by the task. An available navigation control alone cannot
+be a positive target_present object. Semantic checks need a unique target. The structural
+descendant check described below is an existence check and may match multiple rows.
+For a path without a launch, check any starting screen, selected tab or field value specified
+by the task before the first action. An available navigation control alone cannot
 establish which page is active. Use actually observed state that distinguishes the
 starting screen, and skip if required evidence is missing.
 When the accepted effect frame contains a tree, require an actually new, meaningful
@@ -63,6 +84,17 @@ target witness in after. Include any exact state that the next action depends on
 including intermediate edit values, and every requested final verification at the
 end of the path. When the effect has no usable tree, leave after empty;
 the compiler will verify the next visual target on that exact effect frame.
+For a dynamic list, a stable result-screen label alone does not prove that items loaded. Pair
+that label with a structural witness supported by the tree, such as
+{"type":"target_present","target":{"role":"ResultRow","ancestor":{"role":"List"}}}.
+Use the exact observed roles, never the example names. This check asks whether the container
+has at least one matching descendant. Verify the combination fails on the earlier screen, on
+suggestions and while the results container is empty. If the receipt has an empty list and the
+terminal observation shows populated results, bind after_observation to that terminal source.
+Role-only selectors are not valid for actions or as standalone conditions.
+When terminal_list_witnesses is supplied, those shapes appear only on the later accepted frame
+among the linked before, receipt and terminal frames. Select one if it indicates genuine loaded
+results and pair it with a stable semantic check for the intended results screen.
 Type/replace_text must declare a script input parameter and never emit literal task input.
 Check the typed value on the same kind of editable control using text_parameter. If the
 app reports a stable label before the value, such as an observed raw node value 'Search, '
@@ -74,17 +106,16 @@ Do not substitute search suggestions for input evidence.
 Do not add retries or device actions.
 
 For a parameterized input the top-level parameters can be {"query":{"type":"string"}}.
-For a replace operation the action can be {"type":"replace_text","parameter":"query",
-"target":{"role":"EditText","text":"Search, "}}. A corresponding after condition is
+For a replace operation the step can supply "parameter":"query" and
+"target":{"role":"EditText","text":"Search, "}. A corresponding after condition is
 {"type":"target_present","target":{"role":"EditText","text_parameter":"query",
 "text_prefix":"Search, "}}. Use actual event evidence in place of example values.
 
 Return { "decision":"propose", "parameters":{}, "steps":[
-  {"event":"<exact supplied source>", "mode":"tree",
-   "action":{"type":"tap","target":{"text":"<literal visible label>"}},
+  {"event":"<exact supplied source>", "target":{"text":"<literal visible label>"},
    "before":[{"type":"target_present","target":{"text":"<literal visible label>"}}],
    "after":[{"type":"target_present","target":{"text":"<new visible state>"}}]},
-  {"event":"<exact supplied source>", "mode":"visual"}
+  {"event":"<exact supplied visual event>"}
 ]} or {"decision":"skip"} when evidence cannot support a safe complete path."""
 
 _SELECT_PATH = """Select the original actions needed to replay the user's goal using the task timeline.
@@ -105,10 +136,11 @@ business choice or required effect. Preserve order and use exact event IDs. Retu
 _SELECTED_PATH = """
 This packet contains the retained actions of a selected path. For a transition with
 inferred_after_source, write that exact ID in after_observation and ground after
-in the next event's before observation. This only proposes an observable runtime condition. Preserve the
-recorded before conditions and do not claim the historical action reached that later frame.
-A launch with inferred_after_source must supply after and after_observation. Do not add
-action or before fields to a launch. For a send, check that its recorded parameterized
+in the supplied next event's before observation or terminal_after frame. This only proposes
+an observable runtime condition. Preserve actual prerequisites of the retained actions and
+do not claim the historical action reached that later frame.
+A launch with inferred_after_source must supply after and after_observation.
+For a send, check that its recorded parameterized
 message is visible, or wait for an observed result control that will be needed next. The
 expected state after skipping recovery must distinguish the requested result from an old or
 partial reply. A generic reply toolbar already visible on a partial reply is insufficient. The
@@ -127,12 +159,22 @@ _EXECUTOR_INPUT_REF = re.compile(r"llm/[a-f0-9]{64}\.json")
 class _StepProposal(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     event: str
-    mode: Literal["tree", "visual", "launch"]
-    action: ScriptAction | None = None
+    target: SemanticSelector | None = None
+    parameter: Identifier | None = None
     before: list[TargetCondition] = Field(default_factory=list)
     after: list[TargetCondition] = Field(default_factory=list)
     after_observation: str | None = None
     timeout_seconds: float | None = Field(default=None, gt=0, le=120)
+
+    @field_validator("before", "after")
+    @classmethod
+    def require_meaningful_condition(cls, conditions):
+        for condition in conditions:
+            selector = condition.target
+            if not (selector.resource_id or selector.text or selector.desc or selector.hint
+                    or selector.text_parameter or selector.role and selector.ancestor):
+                raise ValueError("a standalone role cannot identify a condition; use a stable label or a descendant role with an ancestor")
+        return conditions
 
 
 class _Proposal(BaseModel):
@@ -328,16 +370,23 @@ def _mode(item: _Evidence) -> Literal["tree", "visual", "launch"]:
     return "tree"
 
 
+def _recorded_target(item: _Evidence):
+    if item.target_index is None:
+        return None
+    node = next((node for node in item.before.nodes if node.get("index") == item.target_index), {})
+    resource_id = node.get("resource_id")
+    if resource_id and sum(other.get("resource_id") == resource_id for other in item.before.nodes) == 1:
+        return {"resource_id": resource_id}
+    return None
+
+
 def _event_packet(item: _Evidence, mode: str) -> dict:
     packet = {**item.projection(), "observed_mode": mode,
               "needs_visual_effect_witness": mode == "tree" and not item.after.nodes}
     if item.needs_focus:
         packet["needs_focus"] = True
-    if item.target_index is not None:
-        node = next((node for node in item.before.nodes if node.get("index") == item.target_index), {})
-        resource_id = node.get("resource_id")
-        if resource_id and sum(other.get("resource_id") == resource_id for other in item.before.nodes) == 1:
-            packet["recorded_target"] = {"resource_id": resource_id}
+    if target := _recorded_target(item):
+        packet["recorded_target"] = target
     if item.action != "replace_text" or not item.input_value:
         return packet
     before = next((node for node in item.before.nodes if node.get("index") == item.target_index), {})
@@ -368,16 +417,36 @@ def _capture_taps(evidence, modes, read_frame, budget):
     return taps
 
 
-def _propose_step_checks(plan, item, values, expected=None):
-    _check_native_action(plan.action, item, values)
-    _check_conditions(plan.before, item.before, values)
+_SCRIPT_ACTION = TypeAdapter(ScriptAction)
+
+
+def _tree_action(plan: _StepProposal, item: _Evidence) -> ScriptAction:
+    fields = {"type": item.action}
+    if item.action in {"tap", "long_press", "type", "replace_text"}:
+        fields["target"] = _recorded_target(item) or plan.target
+    if item.action in {"type", "replace_text"}:
+        fields["parameter"] = plan.parameter
+    if item.action == "long_press":
+        fields["duration_ms"] = item.duration_ms or 1000
+    if item.action == "scroll":
+        fields["direction"] = item.direction
+    try:
+        return _SCRIPT_ACTION.validate_python(fields)
+    except ValidationError as exc:
+        raise _Reject("recording_tree_target_or_parameter_unavailable") from exc
+
+
+def _propose_step_checks(plan, item, action, values, expected=None):
+    _check_native_action(action, item, values)
+    if plan.before or item.action in {"scroll", "back"}:
+        _check_conditions(plan.before, item.before, values)
     after = expected or item.after
     if not after.nodes:
         if plan.after:
             raise _Reject("recording_tree_check_on_visual_frame")
         return
     _check_conditions(plan.after, after, values)
-    if not any(not _matches(condition.target, item.before, values) for condition in plan.after):
+    if not any(not _condition_matches(condition, item.before, values) for condition in plan.after):
         raise _Reject("script_step_has_no_observable_progress")
 
 
@@ -396,7 +465,7 @@ def _condition_status(condition, frame, key, values, read_frame, assets) -> str:
     if isinstance(condition, AppCondition):
         return "matched" if condition.app_id == frame.app else "not_found"
     if isinstance(condition, TargetCondition):
-        return "matched" if len(_matches(condition.target, frame, values)) == 1 else "not_found"
+        return "matched" if _condition_present(condition, frame, values) else "not_found"
     template = assets[condition.target.layout.png_path]
     result = match_visual_object_pixels(condition.target, template, read_frame(key).png)
     return result.status if result.status != "matched" or len(result.matches) == 1 else "ambiguous"
@@ -446,15 +515,69 @@ def _focus_input_steps(steps, evidence, guard):
     return expanded
 
 
-def _selection_frames(evidence, timeline):
+def _expected_after_frames(evidence, timeline=()):
     positions = {event["event"]: pos for pos, event in enumerate(timeline)}
-    return {item.source: following.before for item, following in zip(evidence, evidence[1:])
-            if positions[following.source] > positions[item.source] + 1
-            and following.before.app == item.after.app and following.before.nodes}
+    return {
+        item.source: following.before
+        for item, following in zip(evidence, evidence[1:])
+        if following.before.app == item.after.app and following.before.nodes
+        and ((item.action == "launch" and not item.after.nodes)
+             or (positions and positions[following.source] > positions[item.source] + 1))
+    }
+
+
+def _terminal_after(store, last: _Evidence, frames, frame_builder) -> _Frame | None:
+    """Use a fresh finish observation after the final dispatched action in the source."""
+    if _mode(last) != "tree":
+        return None
+    records = [row for row in store.records("event") if row["payload"].get("decision") in {"act", "finish"}]
+    if len(records) < 2 or any(type(row["payload"].get("step")) is not int for row in records):
+        return None
+    records.sort(key=lambda row: row["payload"]["step"])
+    finish = records[-1]["payload"]
+    if finish.get("decision") != "finish":
+        return None
+    final_action = next((row for row in reversed(records[:-1]) if row["payload"].get("decision") == "act"), None)
+    if (final_action is None or source_id("event", final_action) != last.source
+            or final_action["payload"]["step"] >= finish["step"]):
+        return None
+    key = finish.get("observation_id")
+    if not isinstance(key, str) or not key or key == last.after_key:
+        return None
+    captured = (frames.get(key) or {}).get("captured_monotonic_ms")
+    after_action = (frames.get(last.after_key) or {}).get("captured_monotonic_ms")
+    if (any(type(value) not in (int, float) or not math.isfinite(value) for value in (captured, after_action))
+            or captured <= after_action):
+        return None
+    try:
+        row = store.get("observation", key)
+        if row["payload"].get("app") != last.after.app:
+            return None
+        frame = frame_builder(row)
+    except ValueError:
+        return None
+    return frame if frame.nodes else None
+
+
+def _terminal_list_witnesses(item: _Evidence, terminal: _Frame) -> list[dict]:
+    if not (item.before.ancestry_available and item.after.ancestry_available and terminal.ancestry_available):
+        return []
+    roles = {node["role"] for node in terminal.nodes}
+    containers = roles & {"RecyclerView", "ListView", "GridView", "CollectionView"}
+    witnesses = []
+    for container in sorted(containers):
+        for role in sorted(roles - containers):
+            target = SemanticSelector(role=role, ancestor={"role": container})
+            if (_matches(target, terminal, {}, structure=True)
+                    and not _matches(target, item.after, {}, structure=True)
+                    and not _matches(target, item.before, {}, structure=True)):
+                witnesses.append({"role": role, "ancestor": {"role": container}})
+    return witnesses
 
 
 async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: TaskStore,
-                             destination: Path, budget: LearningBudget | None = None) -> dict:
+                             destination: Path, budget: LearningBudget | None = None,
+                             review_feedback: str | None = None) -> dict:
     """Compile and independently review one inert, replayable task recording."""
     from agent.skills.script_visual_recording import _record_step, _write_bundle
 
@@ -485,7 +608,10 @@ async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: Ta
             if selection is None:
                 raise _Reject("script_no_reusable_path")
             evidence = _trace(task, store, frame_builder=frame_builder, selected_sources=selection.events)
-        eligible_after = _selection_frames(evidence, timeline) if selection else {}
+        eligible_after = _expected_after_frames(evidence, timeline if selection else ())
+        terminal = _terminal_after(store, evidence[-1], frames, frame_builder)
+        if terminal:
+            eligible_after[evidence[-1].source] = terminal
         if len(evidence) > 128:
             raise _Reject("script_source_exceeds_step_limit")
         app = evidence[0].after.app
@@ -503,10 +629,20 @@ async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: Ta
         taps = await to_thread(_capture_taps, evidence, modes, read_frame, budget)
         packet = {"goal": task.instruction, "app_id": app,
                   "events": [_event_packet(item, mode) for item, mode in zip(evidence, modes, strict=True)]}
-        for event in packet["events"]:
+        if review_feedback:
+            packet["previous_review_feedback"] = review_feedback
+        for event, item in zip(packet["events"], evidence, strict=True):
             if (expected := eligible_after.get(event["source"])) is not None:
                 event["inferred_after_source"] = expected.source
-        draft = await _ask_recording_reply(settings, budget, model, "skill_learner", _SYSTEM + (_SELECTED_PATH if selection else ""),
+                if expected is terminal:
+                    event["terminal_after"] = vars(terminal)
+                    if witnesses := _terminal_list_witnesses(item, terminal):
+                        event["terminal_list_witnesses"] = witnesses
+        system = _SYSTEM + (_SELECTED_PATH if selection else "")
+        if review_feedback:
+            system += ("\nThe prior Reviewer reason is evidence about a rejected draft. Address the cited defect "
+                       "using the supplied trace. Keep the original goal and use only conditions grounded in the trace.")
+        draft = await _ask_recording_reply(settings, budget, model, "skill_learner", system,
                                            packet, _Proposal, invalid_reason="script_author_response_invalid",
                                            allow_skip=True, reserve_calls=len(taps) + 1)
         if draft is None:
@@ -516,7 +652,10 @@ async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: Ta
             evidence = _trace(task, store, frame_builder=frame_builder, selected_sources=selected)
             timeline, confirmations = _timeline(store, task)
             selection = _PathSelection(decision="propose", events=selected)
-            eligible_after = _selection_frames(evidence, timeline)
+            eligible_after = _expected_after_frames(evidence, timeline)
+            terminal = _terminal_after(store, evidence[-1], frames, frame_builder)
+            if terminal:
+                eligible_after[evidence[-1].source] = terminal
             modes = [_mode(item) for item in evidence]
             proven_pixels.clear()
             read_frame.cache_clear()
@@ -524,25 +663,27 @@ async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: Ta
         if len(draft.steps) != len(evidence):
             raise _Reject("recording_script_does_not_cover_complete_path")
         inferred = {}
+        tree_pairs = []
         for plan, item, mode in zip(draft.steps, evidence, modes, strict=True):
-            if plan.event != item.source or plan.mode != mode:
-                raise _Reject("recording_action_mode_or_order_differs_from_trace")
+            if plan.event != item.source:
+                raise _Reject("recording_action_order_differs_from_trace")
+            if mode == "visual":
+                continue
             expected = eligible_after.get(item.source)
             if plan.after_observation:
-                if expected is None or plan.after_observation != expected.source or mode == "visual":
+                if expected is None or plan.after_observation != expected.source:
                     raise _Reject("recording_inferred_after_not_bound_to_next_step")
                 inferred[item.source] = expected
-            if (mode == "tree" and plan.action is None
-                    or mode != "tree" and (plan.action is not None or plan.before
-                       or plan.after and item.source not in inferred)):
-                raise _Reject("recording_action_evidence_mismatch")
             if mode == "launch" and expected is not None and item.source not in inferred:
                 raise _Reject("recording_launch_requires_screen_condition")
-        tree_pairs = [(plan, item) for plan, item in zip(draft.steps, evidence, strict=True) if plan.mode == "tree"]
-        values = _bind_native_inputs((plan.action for plan, _ in tree_pairs), (item for _, item in tree_pairs),
+            if mode == "tree":
+                tree_pairs.append((plan, item, _tree_action(plan, item)))
+        values = _bind_native_inputs((action for _, _, action in tree_pairs), (item for _, item, _ in tree_pairs),
                                      parameter_names=draft.parameters.keys())
-        for plan, item in tree_pairs:
-            _propose_step_checks(plan, item, values, inferred.get(item.source))
+        tree_actions = {}
+        for plan, item, action in tree_pairs:
+            _propose_step_checks(plan, item, action, values, inferred.get(item.source))
+            tree_actions[item.source] = action
         if taps and values:
             # Pixel templates would otherwise freeze literal user inputs that
             # the semantic portion declares as variable.
@@ -578,21 +719,26 @@ async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: Ta
             ))
 
         steps = []
-        for index, (plan, item) in enumerate(zip(draft.steps, evidence, strict=True)):
-            if plan.mode == "visual":
+        for index, (plan, item, mode) in enumerate(zip(draft.steps, evidence, modes, strict=True)):
+            if mode == "visual":
                 steps.append(visual_steps[index])
                 continue
-            if plan.mode == "launch":
-                previous_app = AppCondition(type="app_is", app_id=item.before.app)
-                if item.source in inferred:
-                    _check_conditions(plan.after, inferred[item.source], values)
+            if mode == "launch":
+                if plan.before:
+                    if item.before.app != app:
+                        raise _Reject("recording_launch_requires_unsupported_start_state")
+                    _check_conditions(plan.before, item.before, values)
+                next_is_tree = index + 1 < len(modes) and modes[index + 1] == "tree"
+                if item.source in inferred or plan.after or next_is_tree:
+                    _check_conditions(plan.after, inferred.get(item.source, item.after), values)
                 steps.append(ScriptStep(id=f"step-{index + 1}", action={"type": "launch"},
-                                        before=(previous_app,), after=(guard, *plan.after), timeout_seconds=plan.timeout_seconds))
+                                        before=(guard, *plan.before) if plan.before else (),
+                                        after=(guard, *plan.after), timeout_seconds=plan.timeout_seconds))
                 continue
             checks = tuple(plan.after)
             if not item.after.nodes and item.source not in inferred:
                 checks = (await to_thread(_transition_check, visual_steps[index + 1], item, read_frame, assets),)
-            steps.append(ScriptStep(id=f"step-{index + 1}", action=plan.action,
+            steps.append(ScriptStep(id=f"step-{index + 1}", action=tree_actions[item.source],
                                     before=(guard, *plan.before), after=(guard, *checks), timeout_seconds=plan.timeout_seconds))
         if len(steps) == 1 and steps[0].action.type == "launch":
             raise _Reject("script_final_has_no_independent_outcome")
@@ -606,16 +752,26 @@ async def author_mixed_script(task: TaskRecord, *, settings: Settings, store: Ta
             expanded = _focus_input_steps(script.steps, evidence, guard)
             script = GuiScript.model_validate({**script.model_dump(), "steps": _carry_transition_checks(expanded)})
         omissions = [event for event in timeline if event["event"] not in selection.events] if selection else []
-        selection_evidence = {"omissions": omissions, "confirmations": confirmations,
-                              "inferred_after": {key: frame.source for key, frame in inferred.items()}} if selection else None
+        inferred_after = {key: frame.source for key, frame in inferred.items() if frame is not terminal}
+        selection_evidence = ({"omissions": omissions, "confirmations": confirmations if selection else [],
+                               "inferred_after": inferred_after} if selection or inferred_after else None)
+        final_event = evidence[-1].source
+        terminal_evidence = ({"event": final_event, "observation": vars(terminal)}
+                             if terminal and inferred.get(final_event) is terminal else None)
+        input_bindings = [{
+            "event": item.source, "parameter": action.parameter,
+            "validated_after_observation": inferred.get(item.source, item.after).source,
+            "literal_occurs_in_task_instruction": values[action.parameter] in task.instruction,
+        } for _, item, action in tree_pairs if action.type in {"type", "replace_text"}]
         review = await _review_candidate(settings, budget, task, script, evidence,
                                          recording_frames=proven_pixels, recording_modes=modes,
-                                         visual_parts=visual_review_parts, selection_evidence=selection_evidence)
+                                         visual_parts=visual_review_parts, selection_evidence=selection_evidence,
+                                         input_bindings=input_bindings, terminal_evidence=terminal_evidence)
         if review["status"] != "candidate":
             return review
         budget.check(new_request=False)
         _write_bundle(Path(destination), script, assets, document=review["candidate"])
-        return {**review, "modes": modes, "defer_verification": bool(selection)}
+        return {**review, "modes": modes, "defer_verification": bool(selection_evidence or terminal_evidence)}
     except (_Reject, LearningStopped) as exc:
         return _result(budget, "skipped", str(exc))
     except (GatewayError, TimeoutError):

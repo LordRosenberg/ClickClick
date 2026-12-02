@@ -39,6 +39,8 @@ from shared.config import Settings, get_settings
 from shared.task_control import check_invocation
 from shared.llm_gateway import GatewayError, GatewayInputSafetyError, GatewayResponse, complete
 from shared.schemas import (
+    KEY_ACTION_NAME,
+    KEY_MODIFIERS,
     SUPPORTED_ANDROID_KEY_ACTIONS,
     Action,
     ExecutorDecisionKind,
@@ -254,7 +256,7 @@ def _function_tool(
     }
 
 
-def _submit_executor_tool() -> dict[str, Any]:
+def _submit_executor_tool(capabilities: ExecutorActionCapabilities | None = None) -> dict[str, Any]:
     return _function_tool(
         name="submit_executor_step",
         description=(
@@ -280,7 +282,7 @@ def _submit_executor_tool() -> dict[str, Any]:
                         "by delivered evidence. For request_replan, the concise blocker."
                     ),
                 },
-                "action": _executor_action_schema(),
+                "action": _executor_action_schema(capabilities),
             },
             "required": ["decision", "summary"],
         },
@@ -307,7 +309,7 @@ def _delivered_text(content: Any) -> str:
     return ""
 
 
-_ACTION_REQUIRED_PARAMS: dict[str, tuple[str, ...]] = {
+ACTION_REQUIRED_PARAMS: dict[str, tuple[str, ...]] = {
     "tap": ("index",),
     "tap_xy": ("x", "y"),
     "double_tap": ("x", "y"),
@@ -324,8 +326,19 @@ _ACTION_REQUIRED_PARAMS: dict[str, tuple[str, ...]] = {
     "home": (),
     "sleep": (),
 }
+_LEGACY_ACTIONS = tuple(ACTION_REQUIRED_PARAMS)
+ACTION_REQUIRED_PARAMS.update(right_click=("x", "y"), hover=("x", "y"))
 
 _ACTION_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
+    "waypoints": {
+        "type": "array", "minItems": 1, "maxItems": 14,
+        "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        "description": "Intermediate [x,y] points, visited in order while held between the drag start and end.",
+    },
+    "detail_tile": {
+        "type": "string", "minLength": 1, "maxLength": 96,
+        "description": "Exact detail tile ID from the active observation. All coordinates then use that tile's pixels.",
+    },
     "index": {"type": "integer"},
     "surface_index": {"type": "integer", "minimum": 0,
                       "description": "For a drag confined to an indexed surface, supply its current index. Both endpoints must stay inside that surface."},
@@ -338,6 +351,13 @@ _ACTION_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "string",
         "enum": list(SUPPORTED_ANDROID_KEY_ACTIONS),
         "description": "One supported Android key event. Key chords are unsupported.",
+    },
+    "modifiers": {
+        "type": "array",
+        "items": {"type": "string", "enum": list(KEY_MODIFIERS)},
+        "minItems": 1,
+        "maxItems": len(KEY_MODIFIERS),
+        "uniqueItems": True,
     },
     "app": {
         "type": "string",
@@ -361,6 +381,8 @@ _ACTION_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
         ),
     },
     "duration_ms": {"type": "integer", "minimum": 0},
+    "scroll_steps": {"type": "integer", "minimum": 1, "maximum": 12,
+                     "description": "Number of wheel increments at the current-image anchor."},
     "hold_before_move": {
         "type": "boolean",
         "description": "Drag only: set true to long-press then move without lifting, for drag-and-drop or range selection where supported. Default false; duration_ms covers movement only.",
@@ -381,11 +403,141 @@ _ACTION_OPTIONAL_PARAMS: dict[str, tuple[str, ...]] = {
     "replace_text": ("index",),
     "swipe": ("duration_ms",),
     "long_press": ("index", "x", "y", "duration_ms"),
-    "scroll": ("duration_ms",),
+    "scroll": ("duration_ms", "x", "y", "scroll_steps"),
+    "tap_xy": ("modifiers",),
     "drag": ("duration_ms", "surface_index", "hold_before_move"),
-    "key": ("duration_ms",),
+    "key": ("duration_ms", "modifiers"),
     "sleep": ("duration_ms",),
 }
+
+
+@dataclass(frozen=True)
+class ExecutorActionCapabilities:
+    """The advertised action subset for a bound driver."""
+
+    actions: tuple[str, ...]
+    keys: tuple[str, ...]
+    unsupported: frozenset[str]
+    text_input: dict[str, Any] = field(default_factory=dict)
+    key_chords: tuple[str, ...] = ()
+    scroll_anchor: bool = False
+    screen_detail: bool = False
+    pointer_modifiers: tuple[str, ...] = ()
+    scroll_steps: bool = False
+    drag_waypoints: bool = False
+    detail_coordinates: bool = False
+
+    @classmethod
+    def from_metadata(cls, *sources: Any) -> ExecutorActionCapabilities | None:
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get("actions"), (list, tuple)):
+                continue
+            if source.get("platform") == "android":
+                return None  # Android retains the existing executor action contract.
+            actions = {value for value in source["actions"] if isinstance(value, str)}
+            raw_unsupported = source.get("unsupported")
+            unsupported = frozenset(
+                value for value in raw_unsupported if isinstance(value, str)
+            ) if isinstance(raw_unsupported, (list, tuple)) else frozenset()
+            raw_keys = source.get("keys")
+            keys = tuple(dict.fromkeys(
+                value for value in raw_keys
+                if isinstance(value, str) and KEY_ACTION_NAME.fullmatch(value)
+            )) if isinstance(raw_keys, (list, tuple)) else ()
+            if not keys:
+                actions.discard("key")
+            input_profile = source.get("input")
+            if not isinstance(input_profile, dict):
+                input_profile = {}
+            text_input = input_profile.get("text")
+            chords = input_profile.get("key_chords")
+            pointer_modifiers = input_profile.get("pointer_modifiers")
+            return cls(
+                tuple(kind for kind in ACTION_REQUIRED_PARAMS if kind in actions and kind not in unsupported),
+                keys,
+                unsupported,
+                text_input=dict(text_input) if isinstance(text_input, dict) else {},
+                key_chords=tuple(chord for chord in chords if isinstance(chord, str))
+                if isinstance(chords, (list, tuple)) else (),
+                scroll_anchor=input_profile.get("scroll_anchor") is True,
+                screen_detail=source.get("screen_detail") is True,
+                pointer_modifiers=tuple(key for key in KEY_MODIFIERS if key in pointer_modifiers)
+                if isinstance(pointer_modifiers, (list, tuple)) else (),
+                scroll_steps=input_profile.get("scroll_steps") is True,
+                drag_waypoints=input_profile.get("drag_waypoints") is True,
+                detail_coordinates=input_profile.get("detail_coordinates") is True,
+            )
+        return None
+
+    def text_input_error(self, text: str) -> str:
+        profile = self.text_input
+        if profile.get("multiline") is False and ("\n" in text or "\r" in text):
+            return "the bound device's text input does not accept line breaks"
+        if profile.get("tabs") is False and "\t" in text:
+            return "the bound device's text input does not accept Tabs"
+        if profile.get("unicode") is False and not text.isascii():
+            return "the bound device's text input accepts ASCII only"
+        limit = profile.get("max_length")
+        if type(limit) is not int or limit < 1:
+            return ""
+        utf16 = profile.get("length_unit") == "utf16_code_units"
+        try:
+            length = len(text.encode("utf-16-le")) // 2 if utf16 else len(text)
+        except UnicodeEncodeError:
+            return "text is not valid Unicode for this device"
+        units = "UTF-16 code units" if utf16 else "characters"
+        return f"the device's text input limit is {limit} {units}" if length > limit else ""
+
+
+def _available_optional_params(
+    kind: str, capabilities: ExecutorActionCapabilities | None,
+) -> tuple[str, ...]:
+    options = _ACTION_OPTIONAL_PARAMS.get(kind, ())
+    if kind == "scroll" and (capabilities is None or not capabilities.scroll_anchor):
+        options = tuple(name for name in options if name not in {"x", "y"})
+    if kind == "scroll" and (capabilities is None or not capabilities.scroll_steps):
+        options = tuple(name for name in options if name != "scroll_steps")
+    if kind == "tap_xy" and (capabilities is None or not capabilities.pointer_modifiers):
+        options = ()
+    if kind == "key" and (capabilities is None or not capabilities.key_chords):
+        options = tuple(name for name in options if name != "modifiers")
+    if capabilities is None:
+        return options
+    if kind == "drag" and capabilities.drag_waypoints:
+        options = (*options, "waypoints")
+    if capabilities.detail_coordinates and (
+        kind in {"tap_xy", "double_tap", "right_click", "hover", "drag"}
+        or (kind == "scroll" and capabilities.scroll_anchor)
+    ):
+        options = (*options, "detail_tile")
+    return tuple(name for name in options if f"{kind}.{name}" not in capabilities.unsupported)
+
+
+def _action_field_schema(
+    name: str, capabilities: ExecutorActionCapabilities | None, *, kind: str = "",
+) -> dict[str, Any]:
+    schema = dict(_ACTION_FIELD_SCHEMAS[name])
+    if capabilities is not None and name == "key":
+        keys = dict.fromkeys((*capabilities.keys, *(chord.rsplit("+", 1)[-1] for chord in capabilities.key_chords)))
+        schema.update(enum=list(keys), description="One key supported by the bound device or by an advertised chord.")
+    if capabilities is not None and name == "app":
+        schema["description"] = (
+            "Launch the app by name or exact app ID. A resolver miss dispatches nothing. "
+            "Use its ticket to search the installed app catalog."
+        )
+    if capabilities is not None and name == "modifiers":
+        if kind == "tap_xy":
+            schema.update(
+                items={"type": "string", "enum": list(capabilities.pointer_modifiers)},
+                maxItems=1, description="Hold one advertised modifier for selection while clicking.",
+            )
+        elif kind == "key" or not capabilities.pointer_modifiers:
+            schema["description"] = "Use only these advertised chords with key: " + ", ".join(capabilities.key_chords)
+    if capabilities is not None and name == "direction":
+        schema["description"] = "Content direction: down reveals content below; up above; right to the right; left to the left."
+    if capabilities is not None and capabilities.drag_waypoints and name == "surface_index":
+        schema["description"] = "A current surface index confines the endpoints and every intermediate point to that surface."
+    return schema
 
 
 _DOUBLE_TAP_DESCRIPTION = (
@@ -394,18 +546,24 @@ _DOUBLE_TAP_DESCRIPTION = (
 )
 
 
-def _executor_action_schema() -> dict[str, Any]:
+def _executor_action_schema(capabilities: ExecutorActionCapabilities | None = None) -> dict[str, Any]:
+    actions = _LEGACY_ACTIONS if capabilities is None else capabilities.actions
+    if not actions:
+        return {"type": "object", "not": {}}
     requirements = "; ".join(
-        f"{action_type}="
-        + (
-            ",".join(required) if required else "no additional required fields"
-        )
-        for action_type, required in _ACTION_REQUIRED_PARAMS.items()
+        f"{kind}=" + (",".join(ACTION_REQUIRED_PARAMS[kind]) or "no additional required fields")
+        for kind in actions
     )
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "description": (
+    available_fields = {
+        field for kind in actions
+        for field in (*ACTION_REQUIRED_PARAMS[kind], *_available_optional_params(kind, capabilities))
+    }
+    description = (
+        "Use a current index for indexed actions and current-image x,y for coordinate actions. "
+        "One supported device action. Required fields by type: " + requirements + "."
+    )
+    if capabilities is None:
+        description = (
             "Use index for indexed taps, skill_authorized_action, long presses and supported targeted text replacement. Coordinate clicks "
             "are only for targets without a current usable index. "
             "One action request. Required fields by type: " + requirements + ". "
@@ -418,29 +576,40 @@ def _executor_action_schema() -> dict[str, Any]:
             "waits for a required elapsed duration, consumes a device-action unit and acquires no evidence. "
             "Use observe_screen to determine whether loading or a UI transition has completed. "
             + _DOUBLE_TAP_DESCRIPTION
-        ),
+        )
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "description": description,
         "properties": {
             "type": {
                 "type": "string",
-                "enum": list(_ACTION_REQUIRED_PARAMS),
+                "enum": list(actions),
             },
-            **{name: dict(schema) for name, schema in _ACTION_FIELD_SCHEMAS.items()},
+            **{
+                name: _action_field_schema(name, capabilities) for name in _ACTION_FIELD_SCHEMAS
+                if name in available_fields
+            },
         },
         "required": ["type"],
     }
 
 
-def executor_action_variants_schema() -> dict[str, Any]:
+def executor_action_variants_schema(capabilities: ExecutorActionCapabilities | None = None) -> dict[str, Any]:
     """Publish the same per-action field sets used by dispatch validation."""
+    actions = _LEGACY_ACTIONS if capabilities is None else capabilities.actions
+    if not actions:
+        return {"type": "object", "not": {}}
     variants = []
-    for kind, required in _ACTION_REQUIRED_PARAMS.items():
-        optional = _ACTION_OPTIONAL_PARAMS.get(kind, ())
+    for kind in actions:
+        required = ACTION_REQUIRED_PARAMS[kind]
+        optional = _available_optional_params(kind, capabilities)
         variant = {
             "type": "object",
             "additionalProperties": False,
             "properties": {
                 "type": {"type": "string", "enum": [kind]},
-                **{name: dict(_ACTION_FIELD_SCHEMAS[name]) for name in (*required, *optional)},
+                **{name: _action_field_schema(name, capabilities, kind=kind) for name in (*required, *optional)},
             },
             "required": ["type", *required],
         }
@@ -448,6 +617,12 @@ def executor_action_variants_schema() -> dict[str, Any]:
             variant["description"] = _DOUBLE_TAP_DESCRIPTION
         if kind == "tap_xy":
             variant["description"] = "Only for a target without a current usable index. Otherwise use tap(index)."
+            if "modifiers" in optional:
+                variant["description"] = "Click a current-image point. Use a modifier when making a selection."
+        if kind == "right_click":
+            variant["description"] = "Open the context menu at the current-image point."
+        if kind == "hover":
+            variant["description"] = "Move the pointer to the current-image point without clicking."
         if kind == "skill_authorized_action":
             variant["description"] = (
                 "Invoke one verified compound action supplied by current stage guidance. "
@@ -464,15 +639,40 @@ def executor_action_variants_schema() -> dict[str, Any]:
             variant["description"] = "Use index for an indexed target; x,y only when it has no usable current index."
             variant["anyOf"] = [{"required": ["index"]}, {"required": ["x", "y"]}]
         if kind == "type":
-            variant["description"] = "Enter text in the focused editable; focus it with a separate tap first."
+            description = "Enter text in the focused editable; focus it with a separate tap first."
+            profile = capabilities.text_input if capabilities is not None else {}
+            limit = profile.get("max_length")
+            constraints = []
+            if type(limit) is int and limit > 0:
+                variant["properties"]["text"]["maxLength"] = limit
+                units = "UTF-16 code units" if profile.get("length_unit") == "utf16_code_units" else "characters"
+                constraints.append(f"at most {limit} {units}")
+            if profile.get("unicode") is False:
+                constraints.append("ASCII only")
+            if profile.get("multiline") is False:
+                constraints.append("no line breaks")
+            if profile.get("tabs") is False:
+                constraints.append("no Tabs")
+            if profile.get("clipboard_must_be_unowned"):
+                constraints.append("bulk paste requires an available clipboard")
+            if constraints:
+                description += " Input constraints: " + ", ".join(constraints) + "."
+            variant["description"] = description
         if kind == "replace_text":
-            variant["description"] = "Replace the full field value. With index, requires an editable uniquely identified by resource id, or by native hint and structure within the same app window; identity must remain confirmed after focus. Without index, replaces the already-focused field. If indexed replacement is unsupported, focus the intended field separately, confirm focus, then omit index; tapping does not make an unsupported index valid."
+            if capabilities is None:
+                variant["description"] = "Replace the full field value. With index, requires an editable uniquely identified by resource id, or by native hint and structure within the same app window; identity must remain confirmed after focus. Without index, replaces the already-focused field. If indexed replacement is unsupported, focus the intended field separately, confirm focus, then omit index; tapping does not make an unsupported index valid."
+            else:
+                variant["description"] = "Replace the entire value of the confirmed focused editable."
+            if capabilities is not None and "index" in optional:
+                variant["description"] += " Supply an index only for a supported editable with a stable identity. Otherwise focus the intended field separately, confirm focus, then omit index."
+        if kind == "scroll" and "x" in optional and "y" in optional:
+            variant["description"] = "Optional current-image x and y anchor the scroll to a particular surface; omit both to use the default location."
         if kind == "sleep":
             variant["description"] = "Wait for a required elapsed duration, such as recording time. Consumes a device-action unit and acquires no evidence. Use observe_screen to determine whether loading or a UI transition has completed."
         variants.append(variant)
     return {
         "type": "object",
-        "properties": {"type": {"type": "string", "enum": list(_ACTION_REQUIRED_PARAMS)}},
+        "properties": {"type": {"type": "string", "enum": list(actions)}},
         "required": ["type"],
         "anyOf": variants,
     }
@@ -620,6 +820,7 @@ def _spec_from_tool(
 
 def _catalog_specs(
     role: Role,
+    action_capabilities: ExecutorActionCapabilities | None = None,
 ) -> list[AgentToolSpec]:
     try:
         role = AgentRole(role).value
@@ -652,10 +853,12 @@ def _catalog_specs(
             _spec_from_tool(LOAD_SKILL_TOOL, ToolCategory.KNOWLEDGE, (AgentRole.EXECUTOR,)),
             _spec_from_tool(INSPECT_IMAGE_REGIONS_TOOL, ToolCategory.OBSERVATION,
                             (AgentRole.EXECUTOR,)),
-            _spec_from_tool(SEARCH_INSTALLED_APPS_TOOL, ToolCategory.DEVICE_DISCOVERY,
-                            (AgentRole.EXECUTOR,)),
-            _spec_from_tool(_submit_executor_tool(), ToolCategory.TERMINAL, (AgentRole.EXECUTOR,)),
         ])
+        if action_capabilities is None or "launch" in action_capabilities.actions:
+            specs.append(_spec_from_tool(SEARCH_INSTALLED_APPS_TOOL, ToolCategory.DEVICE_DISCOVERY,
+                                         (AgentRole.EXECUTOR,)))
+        specs.append(_spec_from_tool(_submit_executor_tool(action_capabilities), ToolCategory.TERMINAL,
+                                     (AgentRole.EXECUTOR,)))
     else:
         from agent.revisable.tools import tool_schema
         from shared.revisable import PlannerDecision, Review
@@ -744,6 +947,7 @@ class AgentSession:
         self.settings = settings or get_settings()
         self.library = library or SkillLibrary(default_skills_root(), device_profiles=[])
         self.max_total_rounds = max_total_rounds
+        self.action_capabilities: ExecutorActionCapabilities | None = None
 
         self._lifecycle_key: str | None = None
         self._stable: list[dict[str, Any]] = []
@@ -945,12 +1149,15 @@ class AgentSession:
             active_ids.add(core.id)
         summaries: list[dict[str, str]] = []
         seen: set[str] = set()
+        capabilities = self.action_capabilities
+        actions = capabilities.actions if capabilities else None
+        keys = capabilities.keys if capabilities else ()
         for skill_id in sorted(active_ids):
             pack = self.library.get(skill_id)
             if pack is None or pack.app != app or pack.kind not in {"app_core", "workflow"}:
                 continue
             for action in pack.verified_actions:
-                if action.id in seen:
+                if action.id in seen or not action.supports_device(actions, keys):
                     continue
                 seen.add(action.id)
                 inspection = action.template == "tap_capture_key"
@@ -996,12 +1203,15 @@ class AgentSession:
         core = self.library.app_core(app)
         if core is not None:
             active_ids.add(core.id)
+        capabilities = self.action_capabilities
+        actions = capabilities.actions if capabilities else None
+        keys = capabilities.keys if capabilities else ()
         for skill_id in sorted(active_ids):
             pack = self.library.get(skill_id)
             if pack is None or pack.app != app or pack.kind not in {"app_core", "workflow"}:
                 continue
             for action in pack.verified_actions:
-                if action.id == wanted:
+                if action.id == wanted and action.supports_device(actions, keys):
                     return pack, action
         return None
 
@@ -1266,12 +1476,17 @@ class AgentSession:
         )
         if human_bridge:
             context.state["_ephemeral_sensitive_values"] = list(human_bridge[0].sensitive_values)
+            if getattr(self, "desktop_tools", None) is not None and not human_profile.delegated:
+                context.state["_desktop_confirmation"] = human_bridge
             if continuation:
                 context.state["_resumed_human_interaction_id"] = continuation["interaction_id"]
         registry = tool_registry or self._build_registry(handlers or {})
         if saved:
             try:
-                registry = registry.restore_catalog(context.role, saved["catalog"])
+                registry = self._restore_registry(
+                    registry, saved["catalog"],
+                    legacy_handlers=(handlers or {}) if tool_registry is None else None,
+                )
             except (ValueError, KeyError) as exc:
                 raise GatewayError(str(exc), category="malformed") from exc
         tools = registry.catalog_for_role(context.role)
@@ -1394,6 +1609,12 @@ class AgentSession:
                     ),
                 })
                 message_names.append("submission_boundary")
+                if context.role == "executor" and getattr(self, "desktop_tools", None) is not None:
+                    messages[-1]["content"] += (
+                        " Desktop file and process tools are hidden only during this submission phase. "
+                        "If a desktop tool is the next useful step, submit replan and name the "
+                        "specific pending operation so Planner can continue through a fresh Executor turn."
+                    )
                 if human_bridge and "ask_user" in admitted_names:
                     messages[-1]["content"] += (saved.get("human_submission_hint", human_profile.submission_hint)
                                                if saved else human_profile.submission_hint)
@@ -1938,8 +2159,28 @@ class AgentSession:
             category="budget" if reserve_terminal_round else "malformed",
         )
 
-    def _build_registry(self, external_handlers: dict[str, ToolHandler]) -> AgentToolRegistry:
+    def _restore_registry(
+        self, registry: AgentToolRegistry, catalog: list[dict], *,
+        legacy_handlers: dict[str, ToolHandler] | None,
+    ) -> AgentToolRegistry:
+        try:
+            return registry.restore_catalog(
+                self.role, catalog, allow_description_changes=self.action_capabilities is not None,
+            )
+        except (ValueError, KeyError):
+            if self.role != "executor" or self.action_capabilities is None or legacy_handlers is None:
+                raise
+        # Older pending executors persisted the complete static action schema.
+        # Compare against that exact trusted version while binding the current
+        # device validation to submissions on the pending invocation.
+        return self._build_registry(legacy_handlers, legacy_action_catalog=True).restore_catalog(self.role, catalog)
+
+    def _build_registry(
+        self, external_handlers: dict[str, ToolHandler], *, legacy_action_catalog: bool = False,
+    ) -> AgentToolRegistry:
         registry = AgentToolRegistry()
+        action_capabilities = self.action_capabilities
+        catalog_capabilities = None if legacy_action_catalog else action_capabilities
         from agent.hitl import register_human_tool
         register_human_tool(registry, self)
 
@@ -2000,7 +2241,7 @@ class AgentSession:
 
         async def submit(args: dict[str, Any], ctx: ToolExecutionContext) -> AgentToolResult:
             if self.role == "executor":
-                invalid = _executor_submission_error(args, ctx)
+                invalid = _executor_submission_error(args, ctx, capabilities=action_capabilities)
                 if invalid is not None:
                     return invalid
             decision = self._parse_submit_args(args, context=ctx)
@@ -2065,15 +2306,23 @@ class AgentSession:
             "submit_reviewer_decision": submit,
             "submit_executor_step": submit,
         }
-        for spec in _catalog_specs(self.role):
+        for spec in _catalog_specs(self.role, catalog_capabilities):
             # The owned built-in catalog performs reads/decision validation;
             # physical input is journaled at the Driver boundary.
             spec = spec.model_copy(update={"recovery_effect":"read"})
-            if spec.name == "observe_screen" and self.role == "executor":
+            if spec.name == "observe_screen" and self.role == "executor" and (
+                catalog_capabilities is None or catalog_capabilities.screen_detail
+            ):
                 from agent.screen_detail import detail_parameters
+                coordinate_guidance = (
+                    " Use a tile's exact ID with detail_tile to submit its local pixel coordinates."
+                    if catalog_capabilities is not None and catalog_capabilities.detail_coordinates
+                    else " Crops are read-only; act using the fresh global observation."
+                )
                 spec = spec.model_copy(update={
                     "parameters": detail_parameters(spec.parameters),
-                    "description": spec.description + " Use detail for precise reading of small text: fresh native-resolution crops plus a global screen; optional region, otherwise four overlapping tiles. Crops are read-only; act using the fresh global observation. It cannot recover off-screen or unrendered detail.",
+                    "description": spec.description + " Use detail for precise reading of small text: fresh native-resolution crops plus a global screen; optional region, otherwise four overlapping tiles."
+                    + coordinate_guidance + " It cannot recover off-screen or unrendered detail.",
                 })
             registry.register(spec, external_handlers.get(spec.name) or internal.get(spec.name) or unavailable)
         return registry
@@ -2089,6 +2338,8 @@ class AgentSession:
         event_sink: Callable[[str, dict[str, Any]], Any] | None,
         llm_round_order: int,
     ) -> tuple[TerminalValue | None, bool]:
+        if context.state.get("_desktop_confirmation"):
+            context.state.pop("_desktop_confirmation_call_id", None)
         terminal_call_ids: set[str] = set()
         for tool_call in resp.tool_calls:
             try:
@@ -2269,6 +2520,14 @@ class AgentSession:
                         checkpoint = context.state["_human_checkpoint"]
                         checkpoint["dialogue"].append(messages[-1])
                         checkpoint["tool_records"] = [r.model_dump(mode="json") for r in records]
+                    if (
+                        len(resp.tool_calls) == 1 and tc.name.startswith("desktop_")
+                        and context.state.get("_desktop_confirmation") and "_human_checkpoint" in context.state
+                    ):
+                        context.state["_desktop_confirmation_call_id"] = tc.id
+                        checkpoint = context.state["_human_checkpoint"]
+                        checkpoint["dialogue"].append(messages[-1])
+                        checkpoint["tool_records"] = [r.model_dump(mode="json") for r in records]
                     check_invocation()
                     result = await registry.execute(tc.name, args, context)
                     check_invocation()
@@ -2288,6 +2547,8 @@ class AgentSession:
             model_result = _scrub_sensitive_values(
                 result.model_metadata(tc.name), context,
             )
+            if tc.name.startswith("desktop_") and getattr(self, "desktop_tools", None) and self.store:
+                model_result = self.desktop_tools.project_result(self.store, tc.name, model_result)
             if tc.name == "observe_screen" and result.status == ToolStatus.SUCCEEDED:
                 context.state["observe_screen_succeeded"] = True
                 # The following Decision Context v2 observation is the sole
@@ -2527,6 +2788,7 @@ def _safe_json(raw: str | dict[str, Any]) -> dict[str, Any]:
 
 def _executor_submission_error(
     args: dict[str, Any], context: ToolExecutionContext | None = None,
+    *, capabilities: ExecutorActionCapabilities | None = None,
 ) -> AgentToolResult | None:
     """Return a recoverable terminal error before permissive model defaults apply."""
     missing_fields = [name for name in _EXECUTOR_SUBMIT_REQUIRED_FIELDS if name not in args]
@@ -2544,7 +2806,9 @@ def _executor_submission_error(
     raw_decision = args.get("decision")
     current = dict(args)
     try:
-        submission = ExecutorStepSubmit.model_validate(current)
+        submission = ExecutorStepSubmit.model_validate(
+            current, context={"legacy_device_action": capabilities is None},
+        )
     except ValidationError as exc:
         invalid_fields = sorted({str(item["loc"][-1]) for item in exc.errors() if item["loc"]})
         return _invalid_executor_action(
@@ -2558,11 +2822,27 @@ def _executor_submission_error(
         return _invalid_executor_action(["action"], "action must be an object")
     action = submission.action
     action_type = raw_action.get("type")
-    if isinstance(action_type, str) and action_type in _ACTION_REQUIRED_PARAMS:
+    if capabilities is not None and action.type not in capabilities.actions:
+        return _invalid_executor_action(["type"], f"the bound device does not support action {action.type}")
+    if action.type == "tap_xy" and action.modifiers and (
+        capabilities is None or len(action.modifiers) != 1 or action.modifiers[0] not in capabilities.pointer_modifiers
+    ):
+        return _invalid_executor_action(["modifiers"], "the device does not support the requested click modifier")
+    if action.type == "key" and capabilities is not None:
+        if action.modifiers:
+            if action.key_chord not in capabilities.key_chords:
+                return _invalid_executor_action(["modifiers"], f"the bound device does not support chord {action.key_chord}")
+        elif action.key is not None and action.key not in capabilities.keys:
+            return _invalid_executor_action(["key"], f"the bound device does not support key {action.key}")
+    if action.type == "type" and action.text and capabilities is not None:
+        text_error = capabilities.text_input_error(action.text)
+        if text_error:
+            return _invalid_executor_action(["text"], text_error)
+    if isinstance(action_type, str) and action_type in ACTION_REQUIRED_PARAMS:
         allowed_fields = {
             "type",
-            *_ACTION_REQUIRED_PARAMS[action_type],
-            *_ACTION_OPTIONAL_PARAMS.get(action_type, ()),
+            *ACTION_REQUIRED_PARAMS[action_type],
+            *_available_optional_params(action_type, capabilities),
         }
         extra_fields = sorted(set(raw_action) - allowed_fields)
         if extra_fields:
@@ -2597,7 +2877,7 @@ def _missing_action_params(action: Action) -> list[str]:
         return missing
     return [
         name
-        for name in _ACTION_REQUIRED_PARAMS.get(action.type, ())
+        for name in ACTION_REQUIRED_PARAMS.get(action.type, ())
         if getattr(action, name, None) is None
         or (isinstance(getattr(action, name, None), str) and not getattr(action, name).strip())
     ]
@@ -2664,6 +2944,10 @@ def _visual_submission_error(
         ):
             return "mismatched_observation_basis", {"index_set_id": entry.element_set_id}
         return "", {}
+    if action.detail_tile:
+        entry = registry.detail_basis(action.detail_tile, entry.observation_id)
+        if entry is None:
+            return "unknown_or_stale_detail_tile", {"active_observation_id": active_id}
     if entry.model_image_size is None or entry.transform is None or entry.frame_geometry is None:
         return "unknown_coordinate_geometry", {}
     image_action, _, evidence = validate_action_bounds(

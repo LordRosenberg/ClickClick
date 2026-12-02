@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from typing import Any
 
 import httpx
@@ -35,6 +36,7 @@ class DriverClient:
         timeout: float = 60.0,
         *,
         serial: str | None = None,
+        desktop_id: str | None = None,
         transport: "httpx.AsyncBaseTransport | None" = None,
     ) -> None:
         if not base_url:
@@ -42,12 +44,29 @@ class DriverClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.serial = serial
+        self._desktop_id = desktop_id
+        self._desktop_task_id: str | None = None
         self._transport = transport
+
+    @property
+    def rebind_task_session_on_recovery(self) -> bool:
+        # Existing hubs identify session-based iPhone bindings by their serial.
+        return (self.serial or "").startswith("ios:")
+
+    @property
+    def screen_detail_available(self) -> bool:
+        from driver.desktop_target import is_cua_binding, is_desktop_binding
+
+        return bool(self.serial and is_desktop_binding(self.serial) and not is_cua_binding(self.serial))
 
     async def _rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
         payload = dict(params or {})
         if self.serial:
             payload.setdefault("serial", self.serial)
+        if self._desktop_id:
+            payload["desktop_id"] = self._desktop_id
+            if self._desktop_task_id is not None:
+                payload.setdefault("task_id", self._desktop_task_id)
         # The Driver URL names the device-control plane explicitly. Inheriting
         # unrelated HTTP(S)/SOCKS proxy variables can prevent even localhost
         # RPCs from being constructed and must not change device routing.
@@ -98,10 +117,22 @@ class DriverClient:
     async def capture_deadline_frame(
         self, deadline: ObservationDeadline
     ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
-        """Run one atomic remote capture under the caller's remaining budget."""
+        return await self._capture_frame_rpc(deadline)
+
+    async def capture_native_frame(
+        self, deadline: ObservationDeadline
+    ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
+        return await self._capture_frame_rpc(deadline, native_detail=True)
+
+    async def _capture_frame_rpc(
+        self, deadline: ObservationDeadline, *, native_detail: bool = False
+    ) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
+        """Run one remote capture under the caller's remaining budget."""
+        request_started_ms = time.monotonic() * 1000 if self._desktop_id else None
         result = await self._rpc("capture_deadline_frame", {
             "mode": deadline.mode,
             "budget_ms": deadline.remaining_ms,
+            **({"native_detail": True} if native_detail else {}),
         })
         if not isinstance(result, dict):
             raise RuntimeError("capture_deadline_frame returned invalid result")
@@ -134,8 +165,16 @@ class DriverClient:
         encoded = result.get("png_base64")
         if not isinstance(tree, dict) or not isinstance(metadata, dict):
             raise RuntimeError("capture_deadline_frame returned malformed package")
+        if native_detail and metadata.get("native_detail") is not True:
+            raise ObservationStageError("remote_capture", "native_detail_unavailable")
         if not isinstance(encoded, str):
             raise RuntimeError("capture_deadline_frame returned missing pixels")
+        if request_started_ms is not None:
+            if metadata.get("host_capture_in_request") is not True:
+                raise ObservationStageError("remote_capture", "desktop_host_capture_freshness_unverified")
+            # Remote monotonic clocks are incomparable. The server proved capture
+            # happened inside its request. The client start is a conservative bound.
+            metadata = {**metadata, "pixel_monotonic_ms": request_started_ms}
         for row in metadata.get("provider_attempts") or []:
             if isinstance(row, dict):
                 deadline.record_attempt(row)
@@ -149,7 +188,15 @@ class DriverClient:
 
     async def act(self, action: Action) -> ActionResult:
         """Execute an action via Driver RPC."""
-        result = await self._rpc("act", {"action": action.model_dump()})
+        try:
+            result = await self._rpc("act", {"action": action.model_dump()})
+        except (httpx.TransportError, TimeoutError):
+            if not self._desktop_id:
+                raise
+            return ActionResult(
+                success=False, message="desktop_remote_delivery_unknown",
+                detail={"dispatch_unknown": True, "execution_result": "unknown"},
+            )
         return ActionResult.model_validate(result)
 
     async def recovery_capabilities(self):
@@ -176,15 +223,29 @@ class DriverClient:
             # Best-effort: a remote wake failure must not abort the task.
             return
 
-    async def begin_task_session(self, task_id: str) -> dict[str, Any]:
-        result = await self._rpc("begin_task_session", {"task_id": task_id})
+    async def begin_task_session(
+        self, task_id: str, *, owner: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"task_id": task_id}
+        if owner is not None:
+            params["owner"] = owner
+        result = await self._rpc("begin_task_session", params)
+        if self._desktop_id and isinstance(result, dict) and result.get("status") == "ready":
+            self._desktop_task_id = task_id
         return result if isinstance(result, dict) else {
             "status": "failed", "reason": "invalid driver response",
         }
 
-    async def end_task_session(self, task_id: str = "") -> dict[str, Any]:
+    async def end_task_session(
+        self, task_id: str = "", *, owner: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"task_id": task_id}
+        if owner is not None:
+            params["owner"] = owner
         try:
-            result = await self._rpc("end_task_session", {"task_id": task_id})
+            result = await self._rpc("end_task_session", params)
+            if self._desktop_id and self._desktop_task_id == task_id:
+                self._desktop_task_id = None
             return result if isinstance(result, dict) else {"status": "invalid_response"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "release_deferred_to_ttl", "reason": str(exc)[:200]}

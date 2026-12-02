@@ -15,12 +15,16 @@ singleton; ``get_driver`` remains for CLI one-shots and tests.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from driver.android import AndroidDriver
+from driver.desktop_target import DESKTOP_LABELS, configured_desktop_serial, is_desktop_binding
 from driver.environment import AndroidProvisioningOptions
 from driver.fixture import FixtureDriver
-from driver.stubs import IOSDriver, WindowsDriver
+from driver.stubs import WindowsDriver
 
 if TYPE_CHECKING:
     from shared.app_resolver import NameResolver
@@ -93,6 +97,100 @@ def _build_android_driver(
     return drv
 
 
+def _build_ios_driver(settings: Settings, *, serial: str | None = None):
+    from driver.go_ios import GoIOSBridge
+    from driver.ios import IOSDriver
+    from shared.app_resolver import NameResolver
+
+    if not serial or not serial.startswith("ios:"):
+        raise ValueError("iOS requires an explicit ios:<udid> device binding")
+    udid = serial.removeprefix("ios:")
+    if not udid or any(c not in "0123456789abcdefABCDEF-" for c in udid):
+        raise ValueError("invalid iPhone UDID")
+    endpoints = _ios_wda_endpoints(settings.ios_wda_urls_json)
+    mjpeg_endpoints = _ios_wda_endpoints(settings.ios_mjpeg_urls_json, service="MJPEG")
+    if mjpeg_endpoints.keys() - endpoints.keys():
+        raise ValueError("configure an attached WDA endpoint for each explicit iPhone MJPEG URL")
+    wda_ports = {urlsplit(endpoint).port for endpoint in endpoints.values()}
+    if any(urlsplit(endpoint).port in wda_ports for endpoint in mjpeg_endpoints.values()):
+        raise ValueError("WDA and MJPEG endpoints must use distinct loopback ports")
+    bridge = GoIOSBridge(settings.ios_go_ios_path)
+    async def packages(device):
+        return await bridge.apps(device)
+    async def labels(device):
+        return await bridge.app_labels(device)
+    resolver = NameResolver(list_packages=packages,
+        seed_path=Path(__file__).resolve().parents[1] / "shared/app_aliases_ios.json",
+        cache_path=settings.data_dir / "app_aliases_ios_cache.json", list_app_labels=labels)
+    runner = ({"bundle_id": settings.ios_wda_bundle_id,
+               "runner_id": settings.ios_wda_runner_id, "xctest": settings.ios_wda_xctest}
+              if settings.ios_wda_bundle_id and settings.ios_wda_runner_id and settings.ios_wda_xctest else {})
+    return IOSDriver(udid, url=endpoints.get(udid.casefold(), ""),
+                     mjpeg_url=mjpeg_endpoints.get(udid.casefold(), ""), bridge=bridge,
+                     resolver=resolver, runner=runner, data_dir=settings.data_dir)
+
+
+def _ios_wda_endpoints(raw: str, *, service: str = "WDA") -> dict[str, str]:
+    from driver.wda import canonical_wda_endpoint
+
+    endpoints = json.loads(raw or "{}")
+    if not isinstance(endpoints, dict):
+        raise ValueError(f"iOS {service} configuration must map UDIDs to loopback URLs")
+    configured: dict[str, str] = {}
+    ports: set[int | None] = set()
+    for udid, url in endpoints.items():
+        if not udid or any(c not in "0123456789abcdefABCDEF-" for c in udid):
+            raise ValueError(f"invalid iPhone UDID in {service} configuration")
+        device = udid.casefold()
+        if device in configured:
+            raise ValueError(f"iOS {service} configuration contains a duplicate iPhone UDID")
+        if not isinstance(url, str):
+            raise ValueError(f"iOS {service} endpoint must be a loopback URL string")
+        endpoint = canonical_wda_endpoint(url)
+        port = urlsplit(endpoint).port
+        if port in ports:
+            raise ValueError(f"each iPhone must have a distinct {service} forwarding port")
+        ports.add(port)
+        configured[device] = endpoint
+    return configured
+
+
+def _build_desktop_driver(settings: Settings, *, serial: str):
+    from driver.desktop_target import desktop_input_lock_path
+    from driver.native_desktop import DesktopDriver
+    from shared.protocol import UnsupportedPlatformError
+
+    if not serial or serial != configured_desktop_serial(settings):
+        raise UnsupportedPlatformError("Native desktop control requires an enabled target on this host")
+    display = None
+    scope = getattr(settings, "desktop_scope", "window")
+    if serial == "desktop:windows":
+        from driver.windows_desktop import WindowsBackend, windows_display
+
+        if scope == "display":
+            display = windows_display()
+        backend = WindowsBackend(display=display) if display is not None else WindowsBackend()
+    elif scope == "display":
+        raise UnsupportedPlatformError("Native full-desktop control is available on Windows")
+    elif serial == "desktop:macos":
+        from driver.macos_desktop import MacOSDesktopBackend
+
+        backend = MacOSDesktopBackend(settings.desktop_macos_helper_path)
+    else:
+        from driver.linux_desktop import LinuxDesktopBackend
+
+        backend = LinuxDesktopBackend()
+    driver = DesktopDriver(
+        backend, display=display, target_app="" if display else settings.desktop_target_app.strip(),
+        target_title="" if display else settings.desktop_target_title, focus_timeout_s=settings.desktop_focus_wait_s,
+        binding_dir=settings.data_dir / "desktop-window-bindings",
+        resource_lock_path=desktop_input_lock_path(settings),
+    )
+    if serial in {"desktop:windows", "desktop:macos"} and getattr(settings, "desktop_execution_enabled", False):
+        driver.rebind_task_session_on_recovery = True
+    return driver
+
+
 def get_driver(settings: "Settings", *, serial: str | None = None) -> "DeviceDriver":
     """Return a `DeviceDriver` selected by configuration.
 
@@ -107,10 +205,15 @@ def get_driver(settings: "Settings", *, serial: str | None = None) -> "DeviceDri
 
         return DriverClient(settings.driver_url, serial=serial)
     platform = (settings.platform or "android").lower()
+    native_serial = configured_desktop_serial(settings)
+    if is_desktop_binding(serial) or (serial is None and native_serial and platform in DESKTOP_LABELS):
+        return _build_desktop_driver(settings, serial=serial or native_serial)
+    if (serial and serial.startswith("ios:")) or platform == "ios":
+        return _build_ios_driver(settings, serial=serial)
     if platform == "android":
         return _build_android_driver(settings, serial=serial)
     if platform == "windows":
         return WindowsDriver()
-    if platform == "ios":
-        return IOSDriver()
+    if platform in DESKTOP_LABELS:
+        return _build_desktop_driver(settings, serial="")
     raise SystemExit(f"unknown platform: {platform}")

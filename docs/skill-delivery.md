@@ -48,6 +48,8 @@ App-version conditions remain prose and are not automatically checked against in
 
 Legacy files use existing ownership mappings for known system components; other app packages and app-independent content default to app/generic. This is not a package-prefix or preinstallation heuristic. New skills still declare ownership explicitly and split mixed flows by owner.
 
+Desktop tasks use `foreground_app_verified` from an accepted observation to apply current app identity. Native window mode has a bound app, and display mode verifies the foreground process. Cua uses its background window binding for action grounding and marks foreground identity unverified by default. A desktop label or unverified identity supplies no foreground App core. Planner binds the workflow owner when committing a stage. Executor loads the exact IDs for that stage and revalidates scope on resume. A workflow retains its stage owner across app switches, while a verified current app can temporarily contribute its own core. See [scope resolution](../agent/revisable/scope.py) and the [Computer Use Runtime design](computer-use-runtime.md).
+
 ## Role projection and compound actions
 
 Shared text supplies common knowledge. `Executor notes` go only to Executor; `Decision notes` go to Planner/Reviewer. Projections have their own hashes: Planner delivery cannot establish that Executor received a different body.

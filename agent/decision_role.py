@@ -11,6 +11,7 @@ import base64
 from collections.abc import Callable
 from typing import Any, Literal, TypeVar
 
+from agent.revisable.scope import foreground_skill_app, has_desktop_scope
 from agent.session import AgentSession
 from agent.skills.scope import scan_instruction_for_skill_apps
 from driver.observation_deadline import ObservationStageError
@@ -80,26 +81,34 @@ class DecisionRoleRunner:
             state.frozen_skill_dirs = list(directories)
         elif state.frozen_skill_dirs and not self.session.frozen_allow_dirs:
             self.session.freeze_allow_dirs(state.frozen_skill_dirs)
-        if not state.skill_app_candidates:
+        capabilities = package.capture_meta.get("capabilities") or getattr(self.driver, "capabilities", None) or {}
+        foreground = foreground_skill_app(self.driver, package)
+        scoped_apps = None
+        if has_desktop_scope(capabilities):
+            scoped_apps = [foreground] if foreground else []
+            state.skill_app_candidates = scoped_apps
+        elif not state.skill_app_candidates:
             state.skill_app_candidates = scan_instruction_for_skill_apps(
                 state.instruction,
                 library=self.session.library,
             )
-        self._sync_skill_context(state, package.ui.app_id)
+        self._sync_skill_context(state, foreground, scoped_apps=scoped_apps)
 
-    def _sync_skill_context(self, state: AgentState, foreground_app: str) -> None:
+    def _sync_skill_context(
+        self, state: AgentState, foreground_app: str, *, scoped_apps: list[str] | None = None,
+    ) -> None:
         self.session.set_target_app(
             state.active_target_app,
             state.active_workflow_ids,
         )
         self.session.set_foreground_app(foreground_app)
         if self.role == "planner":
-            apps = self.session.library.planner_catalog_apps(
-                [*state.skill_app_candidates, foreground_app],
-            )
-            self.session.set_workflow_catalog(
-                apps, core_apps=[*state.skill_app_candidates, foreground_app],
-            )
+            if scoped_apps is None:
+                core_apps = [*state.skill_app_candidates, foreground_app]
+                apps = self.session.library.planner_catalog_apps(core_apps)
+            else:
+                core_apps = apps = scoped_apps
+            self.session.set_workflow_catalog(apps, core_apps=core_apps)
 
     def prepare_observation(
         self,

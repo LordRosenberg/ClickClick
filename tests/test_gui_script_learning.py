@@ -81,8 +81,8 @@ class FakeBudget(LearningBudget):
         self.requests.append((model, system, payload))
         if model == "author":
             return self.draft
-        return {"decision": "accept" if self.review else "reject",
-                "script_hash": "a" * 64 if self.stale_hash else payload["script_hash"], "reason": "Review."}
+        return {"decision": "accept" if self.review else "reject", "reason": "Review.",
+                **({"script_hash": "a" * 64} if self.stale_hash else {})}
 
 
 def run_inline(coro):
@@ -270,6 +270,7 @@ def test_review_hash_must_bind_the_exact_candidate(history):
     budget = FakeBudget({"decision": "propose", "script": script()}, stale_hash=True)
     result = author(history, budget)
     assert result["status"] == "rejected"
+    assert result["reason"] == "script_review_binding_mismatch"
     assert "candidate" not in result
 
 

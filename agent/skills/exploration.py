@@ -13,6 +13,7 @@ from driver.observation_deadline import ObservationStageError
 from agent.action_observation import ActionObservationTransaction
 from agent.revisable.recall import resolve_source, record_text
 from agent.revisable.roles import PlanExecutor, prompt
+from agent.revisable.scope import foreground_app_verified
 from agent.revisable.session import ExecutionSession
 from agent.revisable.store import TaskStore
 from agent.revisable.tools import register_memory_tools
@@ -164,8 +165,8 @@ class LearningSession(ExecutionSession):
                 raise LearningHistoryCapacity(available)
         return await super().run(observation_messages, **kwargs)
 
-    def _build_registry(self, external_handlers):
-        submitted = super()._build_registry(external_handlers)
+    def _build_registry(self, external_handlers, *, legacy_action_catalog: bool = False):
+        submitted = super()._build_registry(external_handlers, legacy_action_catalog=legacy_action_catalog)
         registry = AgentToolRegistry()
         # A terminal proposal can pass preflight, then fail its atomic note save.
         # Device dispatch occurs only after this registry returns an accepted
@@ -326,7 +327,7 @@ def learner_action_directory(schema):
     return [{"type":variant["properties"]["type"]["enum"][0],
         "required":variant.get("required", []),
         "parameters":{key:compact(value) for key,value in variant["properties"].items() if key != "type"}}
-        for variant in schema["anyOf"]]
+        for variant in schema.get("anyOf", [])]
 
 
 def learning_budget_context(budget):
@@ -980,8 +981,24 @@ class ExplorationBackend:
         return resolve_source(self._stores()[namespace], ref)
 
     def observed_apps(self):
-        return {r["payload"]["app"] for store in self._stores().values()
-                for r in store.records("observation") if r["payload"].get("app")}
+        capabilities = getattr(self.driver, "capabilities", None) or {}
+        can_use_app = foreground_app_verified(capabilities)
+        return {
+            app_id
+            for store in self._stores().values()
+            for row in store.records("observation")
+            if (app_id := row["payload"].get("skill_app_id", row["payload"].get("app") if can_use_app else ""))
+        }
+
+    def _executor_action_contract(self):
+        from agent.session import ExecutorActionCapabilities, executor_action_variants_schema
+        capabilities = ExecutorActionCapabilities.from_metadata(getattr(self.driver, "capabilities", None))
+        if capabilities is None:
+            for row in reversed(self.source_store.records("observation")):
+                capabilities = ExecutorActionCapabilities.from_metadata(row["payload"].get("action_capabilities"))
+                if capabilities is not None:
+                    break
+        return executor_action_variants_schema(capabilities)
 
     def add_probe_evidence(self, namespace, evidence):
         store = self._stores().get(namespace)
@@ -1075,12 +1092,11 @@ class ExplorationBackend:
         if not model:
             from agent.skills.learner import resolve_learner_model
             model = resolve_learner_model(self.settings)
-        from agent.session import executor_action_variants_schema
         payload = {**context, **self.research_session_context(), "experiment": experiment, "requested_actions": max_actions,
             "existing_active_guidance":self.existing_active_guidance(context),
             "environment_transition": self.environment_transition,
             "environment_capabilities": self.fixture_reset_adapter.metadata() if self.fixture_reset_adapter else {"available":False},
-            "executor_action_contract": executor_action_variants_schema(),
+            "executor_action_contract": self._executor_action_contract(),
             "budget": budget.snapshot(), "diagnostic_reads": self.diagnostic_reads,
             "dispatch_capacity": {
                 "exploration_calls_after_audit": max(0, budget.snapshot()["remaining_exploration_calls"] - 1),
@@ -1285,10 +1301,9 @@ class ExplorationBackend:
             payload["candidate_json_schema"] = schema
         if payload.get("environment_transition") is not None:
             self.environment_transition = payload["environment_transition"]
-        from agent.session import executor_action_variants_schema
         profile_provider = getattr(self.driver, "skill_profile_ids", None)
         profiles = await profile_provider() if callable(profile_provider) else []
-        action_schema = executor_action_variants_schema()
+        action_schema = self._executor_action_contract()
         live_exploration_disabled = payload.get("live_exploration_disabled") or budget.actions >= budget.max_actions
         if live_exploration_disabled:
             from agent.skills.learning import TARGET_SYSTEM, LEARN_SYSTEM, READONLY_SYSTEM
@@ -1297,11 +1312,10 @@ class ExplorationBackend:
         # Learner plans experiments in prose; only Executor submits atomic actions.
         # Keep available kinds/parameter constraints, leaving execution descriptions
         # and the full schema at the Executor and independent review boundaries.
-        action_context = {"executor_action_directory": learner_action_directory(action_schema)}
+        action_directory = learner_action_directory(action_schema)
         if live_exploration_disabled:
-            action_context = {"executor_action_directory": [{"type": v["properties"]["type"]["enum"][0]}
-                for v in action_schema["anyOf"]]}
-        payload = {**payload, **self.research_session_context(), **action_context,
+            action_directory = [{"type": action["type"]} for action in action_directory]
+        payload = {**payload, **self.research_session_context(), "executor_action_directory": action_directory,
             "prior_diagnostic_reads": [] if session.history or session.analysis else self.diagnostic_reads, "device_profiles": profiles,
             "existing_active_guidance":self.existing_active_guidance(payload),
             "environment_capabilities": self.fixture_reset_adapter.metadata() if self.fixture_reset_adapter else {"available":False},

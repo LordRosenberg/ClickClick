@@ -30,10 +30,17 @@ _PENDING = {"waiting", "queued", "running", "verifying"}
 _TERMINAL = {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED}
 
 
-async def _author(task, *, settings, store, destination, budget):
+def can_regenerate_draft(record: dict) -> bool:
+    return record["status"] in {"blocked", "error"} or (
+        record["status"] == "draft" and record.get("draft_only") is True and record.get("replay_required") is True
+    )
+
+
+async def _author(task, *, settings, store, destination, budget, review_feedback=None):
     from agent.skills.script_mixed_learning import author_mixed_script
 
-    return await author_mixed_script(task, settings=settings, store=store, destination=destination, budget=budget)
+    return await author_mixed_script(task, settings=settings, store=store, destination=destination, budget=budget,
+                                     review_feedback=review_feedback)
 
 
 def _bundle_bytes(destination: Path, script: GuiScript, script_bytes: bytes) -> bytes:
@@ -120,18 +127,29 @@ class ScriptGenerationJobs:
         return self._read(task_id)
 
     def regenerate_draft(self, task_id: str) -> bool:
-        """Explicitly re-author a blocked recording from its history without device replay."""
+        """Explicitly re-author a recording from its history without device replay."""
         if self._closed:
             return False
         with self.db.transaction():
-            task, record = self.db.get_task(task_id), self._read(task_id)
+            task = self.db.get_task(task_id)
+            stored = self.db.get_agent_record(task_id, _RECORD, _KEY)
+            record = stored["payload"] if stored else None
             if not (task and task.generate_test_script and task.status is TaskStatus.SUCCEEDED and record):
                 return False
-            if record.get("draft_only") and record["status"] in _PENDING | {"draft"}:
+            if record.get("draft_only") and record["status"] in _PENDING:
                 return True
-            if record["status"] not in {"blocked", "error"}:
+            if not can_regenerate_draft(record):
                 return False
-            self._write(task_id, "queued", draft_only=True)
+            review = record.get("review") or {}
+            feedback = review["reason"] if (
+                record.get("reason") == "script_reviewer_rejected" and review.get("decision") == "reject"
+                and isinstance(review.get("reason"), str)
+            ) else None
+            if feedback is None and record["status"] in {"blocked", "error"} and stored["version"] > 1:
+                previous = self.db.get_agent_record(task_id, _RECORD, _KEY, version=stored["version"] - 1)
+                if previous and previous["payload"]["status"] == "running":
+                    feedback = previous["payload"].get("review_feedback")
+            self._write(task_id, "queued", draft_only=True, **({"review_feedback": feedback} if feedback else {}))
         self.enqueue(task_id)
         return True
 
@@ -196,14 +214,14 @@ class ScriptGenerationJobs:
                     details = {key: record[key] for key in ("bundle_ref", "script_hash", "step_modes", "replay_required")}
                     await self._verify(task, details)
                 else:
-                    draft_only = {"draft_only": True} if record.get("draft_only") else {}
-                    self._write(task_id, "running", **draft_only)
-                    await self._generate(task, root, task_key, **draft_only)
+                    author_options = {key: record[key] for key in ("draft_only", "review_feedback") if key in record}
+                    self._write(task_id, "running", **author_options)
+                    await self._generate(task, root, task_key, **author_options)
             except asyncio.CancelledError:
                 current = self._read(task_id) or {}
                 if current.get("status") != "verifying":
-                    self._write(task_id, "queued", reason="interrupted",
-                                **({"draft_only": True} if current.get("draft_only") else {}))
+                    author_options = {key: current[key] for key in ("draft_only", "review_feedback") if key in current}
+                    self._write(task_id, "queued", reason="interrupted", **author_options)
                 raise
             except (LearningStopped, TimeoutError):
                 self._write(task_id, "blocked", reason="script_generation_budget_exhausted")
@@ -215,7 +233,7 @@ class ScriptGenerationJobs:
             finally:
                 lock.close()
 
-    async def _generate(self, task, root: Path, task_key: str, *, draft_only=False) -> None:
+    async def _generate(self, task, root: Path, task_key: str, *, draft_only=False, review_feedback=None) -> None:
         budget = LearningBudget(
             max_calls=self.settings.learning_default_calls,
             max_seconds=self.settings.learning_default_seconds,
@@ -225,14 +243,22 @@ class ScriptGenerationJobs:
         with TemporaryDirectory(prefix=f"{task_key[:12]}-", dir=root) as workspace:
             destination = Path(workspace) / "draft"
             async with asyncio.timeout(self.settings.learning_default_seconds):
+                feedback = {"review_feedback": review_feedback} if review_feedback else {}
                 report = await _author(task, settings=self.settings,
                                        store=TaskStore(self.db, self.artifacts, task.id),
-                                       destination=destination, budget=budget)
+                                       destination=destination, budget=budget, **feedback)
             if report.get("status") not in {"candidate", "draft"}:
                 reason = report.get("reason")
                 reason = reason if isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]{1,100}", reason) else None
-                state = "error" if report.get("status") == "error" else "blocked"
-                self._write(task.id, state, reason=reason or "script_generation_no_draft")
+                state = "error" if report.get("status") == "error" or reason == "script_review_binding_mismatch" else "blocked"
+                review = report.get("review")
+                evidence = {}
+                if (reason == "script_reviewer_rejected" and isinstance(review, dict)
+                        and review.get("decision") == "reject" and isinstance(review.get("reason"), str)):
+                    from agent.tool_registry import redact_value
+
+                    evidence["review"] = redact_value({"decision": "reject", "reason": review["reason"]}, max_string=1500)
+                self._write(task.id, state, reason=reason or "script_generation_no_draft", **evidence)
                 return
             script_bytes = (destination / "script.json").read_bytes()
             script, script_hash = _validated_script(script_bytes)

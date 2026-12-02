@@ -81,11 +81,7 @@ or workflows owned by its target app. Runtime injects their bodies into Executor
 Executor cannot discover or load skills. Zero skills is valid. Split stages when
 new information must decide the next goal or different skills are needed, not per
 tap or routine verification. Keep local correction within the current result. App candidates are hints, not foreground evidence.
-When another app is only the starting context, plan to open the target directly.
-For `target_app`, prefer the app's name or alias from the request (such as Camera),
-not a package guessed from memory. Runtime resolves names to installed packages
-before binding skills. A package copied from the user or current evidence is
-also allowed after installation validation; an unresolved name requires correction.
+{{ app_routing }}
 
 ## Evidence and submission
 

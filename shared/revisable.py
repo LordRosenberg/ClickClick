@@ -6,6 +6,20 @@ import time
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 
+EXPLICIT_OUTCOME_GUIDANCE = (
+    "Choose complete for established success. If a concrete, supported, permitted route remains, "
+    "continue or replan. Choose infeasible when cited observations establish that a necessary input, "
+    "capability, or access is unavailable in the current environment under the user's constraints. "
+    "Check the relevant scope of the requested input or capability before making that claim. A "
+    "verified missing prerequisite can warrant infeasible even if the user could later provide "
+    "the missing item or someone could add new resources. Only treat an alternative as available "
+    "when the evidence identifies a concrete route permitted by the task. Choose not_completed when "
+    "ending without establishing either success or a decisive blocker. A failed action, an empty "
+    "search, incomplete coverage of a relevant location or capability, or an exhausted budget alone "
+    "does not establish infeasibility."
+)
+
+
 class Stage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     goal: str = Field(
@@ -67,6 +81,24 @@ class Review(BaseModel):
 
 class SteeringPlannerDecision(PlannerDecision):
     decision: Literal["execute", "continue", "review", "complete", "inconclusive"]
+
+
+class ExplicitPlannerDecision(PlannerDecision):
+    decision: Literal["execute", "review", "complete", "not_completed", "infeasible"] = Field(
+        description=EXPLICIT_OUTCOME_GUIDANCE,
+    )
+
+
+class ExplicitSteeringPlannerDecision(ExplicitPlannerDecision):
+    decision: Literal["execute", "continue", "review", "complete", "not_completed", "infeasible"] = Field(
+        description=EXPLICIT_OUTCOME_GUIDANCE,
+    )
+
+
+class ExplicitReview(Review):
+    decision: Literal["complete", "execute", "replan", "not_completed", "infeasible"] = Field(
+        description=EXPLICIT_OUTCOME_GUIDANCE,
+    )
 
 
 class TaskLimits(BaseModel):

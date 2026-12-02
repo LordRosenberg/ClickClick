@@ -3,8 +3,8 @@
 from pathlib import Path
 
 PACKAGES = ("agent", "shared", "driver", "perception", "control_api", "desktop")
-USER_GUIDES = ("local-mcp.zh-CN.md", "desktop-setup.zh-CN.md")
-RUNTIME_JSON = ("shared/app_aliases.json", "shared/app_alias_profiles.json")
+USER_GUIDES = ("local-mcp.zh-CN.md", "desktop-setup.zh-CN.md", "ios-setup.zh-CN.md", "native-desktop-setup.zh-CN.md")
+RUNTIME_JSON = ("shared/app_aliases.json", "shared/app_alias_profiles.json", "shared/app_aliases_ios.json")
 RUNTIME_ASSETS = ("desktop/assets/clickclick-app.png",)
 SKILL_EVALUATORS = (
     "__init__", "gui_scripts", "gui_script_assist", "gui_script_auto_repair", "gui_script_case",
@@ -19,9 +19,17 @@ SKILL_EVALUATORS = (
     "mobileworld/run_single", "mobileworld/taodian_fixture", "mobileworld/video_integrity",
 )
 
+REQUIRED_APPLICATION_FILES = frozenset(
+    [Path("evaluation") / (module + ".py") for module in SKILL_EVALUATORS]
+    + [Path("docs") / name for name in USER_GUIDES]
+    + [Path(name) for name in (*RUNTIME_JSON, *RUNTIME_ASSETS, "LICENSE",
+                              "driver/vendor/scrcpy-server-v3.3.1.jar", "driver/vendor/LICENSE.scrcpy.txt")]
+)
+
 
 def application_files(repo: Path):
-    files = set()
+    # Include evaluator code without recordings, reproduction trees or fixtures.
+    files = set(REQUIRED_APPLICATION_FILES)
     for package in PACKAGES:
         for path in (repo / package).rglob("*.py"):
             relative = path.relative_to(repo)
@@ -29,15 +37,10 @@ def application_files(repo: Path):
                 if package == "desktop" and path.name in {"packaging.py", "bootstrap.py"}:
                     continue
                 files.add(relative)
-    # The isolated Skill regression process imports the shared evaluators. Ship
-    # their Python modules without recordings, reproduction trees or fixtures.
-    files.update(Path("evaluation") / (module + ".py") for module in SKILL_EVALUATORS)
     # Prompts are runtime inputs, not internal project documentation.
     for path in (repo / "agent/prompts").glob("*.md"):
         if " copy" not in path.name:
             files.add(path.relative_to(repo))
-    for name in (*RUNTIME_JSON, *RUNTIME_ASSETS):
-        files.add(Path(name))
     for path in (repo / "shared/app_aliases").glob("*.json"):
         if not path.name.startswith(("androidworld_", "mobileworld_")):
             files.add(path.relative_to(repo))
@@ -47,10 +50,6 @@ def application_files(repo: Path):
     for path in (repo / "web/dist").rglob("*"):
         if path.is_file() and path.suffix != ".map":
             files.add(path.relative_to(repo))
-    for name in USER_GUIDES:
-        files.add(Path("docs") / name)
-    for name in ("LICENSE", "driver/vendor/scrcpy-server-v3.3.1.jar", "driver/vendor/LICENSE.scrcpy.txt"):
-        files.add(Path(name))
     missing = [str(p) for p in files if not (repo / p).is_file()]
     if missing:
         raise ValueError("Missing required distribution files: " + ", ".join(sorted(missing)))

@@ -118,6 +118,31 @@ class _FailedDispatchDriver(_SequenceDriver):
 
 
 @pytest.mark.asyncio
+async def test_image_only_acceptance_uses_capture_facts_instead_of_provider_names():
+    tree = _exhausted_image_only_tree(page="one", package="com.example")
+    tree["_capture"]["platform"] = "linux"
+    tree["_capture"]["pixel_provider"] = "alternative_native_capture"
+    driver = _SequenceDriver([tree])
+    transaction = ActionObservationTransaction(driver, ObservationBuilder(), resample_settle_ms=0)
+
+    package = await transaction.observe_current(attach_image=True)
+    assert package.accepted and package.actionable and not package.index_actionable
+
+    tree["_capture"]["pixels_capture_complete"] = False
+    failed = await transaction.observe_current(attach_image=True)
+    assert not failed.accepted and not failed.actionable
+
+
+@pytest.mark.asyncio
+async def test_android_keeps_the_existing_pixel_provider_gate():
+    tree = _exhausted_image_only_tree(page="one", package="com.example")
+    tree["_capture"].update(platform="android", pixel_provider="unknown", pixels_capture_complete=True)
+    transaction = ActionObservationTransaction(_SequenceDriver([tree]), ObservationBuilder(), resample_settle_ms=0)
+    package = await transaction.observe_current(attach_image=True)
+    assert not package.accepted and not package.actionable
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status,success,performed,outcome", [
     ("performed", True, True, EffectOutcome.UNKNOWN),
     ("obsolete", False, None, EffectOutcome.FAILED),
@@ -1206,7 +1231,7 @@ async def test_confirmed_interaction_can_coexist_with_identical_screen_without_r
         async def interaction_events_after(self, cursor, *, limit, timeout_s):
             assert cursor == 10
             return SimpleNamespace(complete_coverage=True, events=(SimpleNamespace(
-                event_type=1, package="com.example", window_id=2,
+                interaction_kind="activate", package="com.example", window_id=2,
                 source_class="android.widget.Button", resource_id="com.example:id/next",
                 bounds=(0, 10, 32, 24),
             ),))

@@ -41,6 +41,48 @@ def candidate():
         scope="Quoted hyphenated search", benefit="Avoid unmatched search", risks="Verify scope")
 
 
+def test_learning_uses_verified_app_ids_and_bound_action_contract(context):
+    from agent.skills.exploration import ExplorationBackend, learner_action_directory
+    from perception.observation import ObservationPackage
+    from shared.schemas import CanonicalUI, ObservationMode
+
+    _, _, task, store, library = context
+    backend = object.__new__(ExplorationBackend)
+    backend.source_store = store
+    backend._stores = lambda: {"source": store}
+    backend.driver = SimpleNamespace(capabilities={
+        "platform": "linux", "actions": ["tap_xy", "key"], "keys": ["enter"],
+    })
+    for app_id, verified, accepted in (
+        ("desktop-display", False, True), ("unverified", True, False), ("soffice", True, True),
+    ):
+        package = ObservationPackage(
+            CanonicalUI(app_id=app_id), ObservationMode.IMAGE_ONLY, "Screen", None, None, [],
+            capture_meta={"capabilities": {**backend.driver.capabilities, "foreground_app_verified": verified}},
+            accepted=accepted,
+        )
+        store.observe(package, task.state)
+        assert store.get("observation", package.observation_id)["payload"]["app"] == app_id
+
+    assert backend.observed_apps() == {"com.demo", "soffice"}
+    draft = candidate()
+    draft.target = draft.target.replace("com.demo", "soffice")
+    draft.new_text = draft.new_text.replace("com.demo", "soffice")
+    assert validate_candidate(draft, library, backend.observed_apps()) == ""
+    draft.new_text = draft.new_text.replace("soffice", "desktop-display")
+    with pytest.raises(ValueError, match="not grounded in observed package"):
+        validate_candidate(draft, library, backend.observed_apps())
+
+    schema = backend._executor_action_contract()
+    variants = {item["properties"]["type"]["enum"][0]: item for item in schema["anyOf"]}
+    assert set(variants) == {"tap_xy", "key"}
+    assert variants["key"]["properties"]["key"]["enum"] == ["enter"]
+    backend.driver = SimpleNamespace()
+    assert backend._executor_action_contract() == schema
+    backend.driver = SimpleNamespace(capabilities={"actions": []})
+    assert learner_action_directory(backend._executor_action_contract()) == []
+
+
 def review(verdict="pass"):
     return {"verdict": verdict, "criteria": {k: {"status": "pass", "reason": "test evidence"} for k in CRITERIA},
         "changes": [], "tests": []}

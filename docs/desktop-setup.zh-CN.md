@@ -1,5 +1,7 @@
 # ClickClick 桌面安装与连接
 
+iPhone 的 Windows/macOS 接入、WDA 签名和真机验收见 [iPhone 接入指南](ios-setup.zh-CN.md)。Android 继续使用下述连接方式。
+
 ## 安装包包含什么
 
 下载适合你电脑的安装包：Windows 使用 `.exe`，macOS 根据芯片选择 Apple Silicon 或 Intel 版本。安装包已包含 Python、运行依赖、Console、技能和手机连接工具，不需要另装 Python、Node 或 Git，也不需要手动安装依赖。

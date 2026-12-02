@@ -111,7 +111,8 @@ export function SetupView() {
       <div className="min-w-0">
     <div hidden={section !== "models" && section !== "execution"}><CoreSettingsPanel request={request} section={section === "execution" ? "execution" : "models"} /></div>
     <section hidden={section !== "devices"} className={cardClass}>
-      <div><h2 className="text-xl font-semibold">{t("连接 Android")}</h2><p className="mt-2 text-sm text-text-mute">{t("选择适合你的连接方式，手机授权只需在设备上确认。")}</p></div>
+      <div><h2 className="text-xl font-semibold">{t("连接 Android / iPhone")}</h2><p className="mt-2 text-sm text-text-mute">{t("选择适合你的连接方式，手机授权只需在设备上确认。")}</p></div>
+      <details><summary>{t("iPhone USB（Windows / macOS）")}</summary><p className="my-3 text-sm text-text-mute">{t(status?.guides.ios ?? "")}</p></details>
       <details open><summary>{t("Wi-Fi（Android 11 及以上，不需要数据线）")}</summary>
         <p className="my-3 text-sm text-text-mute">{t(status?.guides.wifi ?? "")}</p>
         <label className="block text-sm">{t("配对地址与端口")}<input className={inputClass} placeholder={t("手机配对码页面显示的 IP:端口")} value={pairAddress} onChange={e => setPairAddress(e.target.value)} /></label>
@@ -131,7 +132,7 @@ export function SetupView() {
       <button className={buttonClass} disabled={busy} onClick={() => act(async () => {
         const data = await request<{ devices: Array<{ serial: string; state: string }>; guidance: string }>("devices"); setInventory(data.devices); setNotice(data.guidance);
       })}>{t("检查已连接设备")}</button>
-      {inventory.map(d => <p key={d.serial} className="text-sm">{d.serial} · {d.state === "device" ? t("ADB 在线") : d.state}</p>)}
+      {inventory.map(d => <p key={d.serial} className="text-sm">{d.serial} · {d.state === "device" ? t("设备在线") : d.state}</p>)}
     </section>
     <div hidden={section !== "assistant"}><AssistantConnectionPanel request={request} /></div>
     <div hidden={section !== "updates"}><DesktopUpdates token={token} /></div>

@@ -9,7 +9,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Literal
 
@@ -381,6 +381,8 @@ class ToolExecutionContext:
     role: AgentRole
     invocation_id: str
     state: dict[str, Any] = field(default_factory=dict)
+    operation_id: str | None = None
+    before_dispatch: Callable[[str, dict[str, Any]], None] | None = None
 
 
 ToolHandler = Callable[[dict[str, Any], ToolExecutionContext], AgentToolResult | Awaitable[AgentToolResult]]
@@ -390,6 +392,23 @@ ToolHandler = Callable[[dict[str, Any], ToolExecutionContext], AgentToolResult |
 class _Registration:
     spec: AgentToolSpec
     handler: ToolHandler
+
+
+def _argument_contract(schema: Any) -> Any:
+    """Compare schemas without prose annotations or changing literal values."""
+    if not isinstance(schema, dict):
+        return schema
+    contract = {key: value for key, value in schema.items() if key != "description"}
+    for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        if isinstance(contract.get(key), dict):
+            contract[key] = {name: _argument_contract(value) for name, value in contract[key].items()}
+    for key in ("items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames"):
+        if key in contract:
+            contract[key] = _argument_contract(contract[key])
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        if isinstance(contract.get(key), list):
+            contract[key] = [_argument_contract(item) for item in contract[key]]
+    return contract
 
 
 class AgentToolRegistry:
@@ -417,14 +436,24 @@ class AgentToolRegistry:
     def catalog_hash(self, role: AgentRole | str) -> str:
         return stable_hash(self.catalog_for_role(role))
 
-    def restore_catalog(self, role: AgentRole | str, catalog: list[dict]) -> AgentToolRegistry:
+    def restore_catalog(
+        self, role: AgentRole | str, catalog: list[dict], *, allow_description_changes: bool = False,
+    ) -> AgentToolRegistry:
         """Freeze the resumed invocation's admitted names while binding fresh handlers."""
         restored = AgentToolRegistry()
         for tool in catalog:
-            name = tool["function"]["name"]
+            previous = tool["function"]
+            name = previous["name"]
             spec = self.spec(name, role)
             if spec.chat_completion_schema() != tool:
-                raise ValueError(f"continuation tool definition changed: {name}")
+                # A description-only upgrade preserves the admitted arguments,
+                # while the resumed model call must receive its original wire.
+                if (not allow_description_changes
+                        or _argument_contract(spec.parameters) != _argument_contract(previous.get("parameters"))):
+                    raise ValueError(f"continuation tool definition changed: {name}")
+                spec = spec.model_copy(update={"parameters": previous.get("parameters")})
+                if spec.chat_completion_schema() != tool:
+                    raise ValueError(f"continuation tool definition changed: {name}")
             restored.register(spec, self._registrations[name].handler)
         return restored
 
@@ -458,43 +487,66 @@ class AgentToolRegistry:
         from shared.recovery_context import current_execution, check_owner
         durable = current_execution.get()
         operation_id = None
+        bound_dispatch = reg.spec.recovery_idempotency_key == "operation_id"
+
+        def prepare(identity, normalized_arguments):
+            nonlocal operation_id
+            if durable is not None:
+                check_owner()
+                messages_ref = durable.store.artifacts.save_json("recovery_dialogue", durable.messages)
+                durable.store.prepare(
+                    durable.owner, durable.state, operation_id=identity, kind="external_tool",
+                    args={"tool": name, "arguments": redact_value(normalized_arguments, max_string=None, max_items=None)},
+                    invocation_id=durable.invocation_id, call_id=durable.call_id, basis=durable.basis,
+                    intent={"messages_ref": messages_ref, "role": durable.role, "round_seq": durable.round_seq},
+                )
+                durable.operation_ids.append(identity)
+            operation_id = identity
+
+        def unknown():
+            if durable is not None and operation_id:
+                durable.store.record_unknown(operation_id)
+            if not operation_id:
+                return {}
+            return {
+                "execution_result": "unknown",
+                **({"operation_id": operation_id} if bound_dispatch else {}),
+            }
+
         if durable is not None:
             check_owner()
-            if reg.spec.recovery_effect in {"external_write","unknown"}:
+            if not bound_dispatch and reg.spec.recovery_effect in {"external_write","unknown"}:
                 import uuid
-                operation_id = uuid.uuid4().hex
-                messages_ref = durable.store.artifacts.save_json("recovery_dialogue",durable.messages)
-                durable.store.prepare(durable.owner,durable.state,operation_id=operation_id,
-                    kind="external_tool",args={"tool":name,"arguments":redact_value(arguments,max_string=None,max_items=None)},
-                    invocation_id=durable.invocation_id,call_id=durable.call_id,basis=durable.basis,
-                    intent={"messages_ref":messages_ref,"role":durable.role,"round_seq":durable.round_seq})
-                durable.operation_ids.append(operation_id)
+                prepare(uuid.uuid4().hex, arguments)
         try:
-            produced = reg.handler(arguments, context)
+            handler_context = replace(context, before_dispatch=prepare) if bound_dispatch else context
+            produced = reg.handler(arguments, handler_context)
             if inspect.isawaitable(produced):
                 produced = await asyncio.wait_for(produced, reg.spec.timeout_ms / 1000)
             if not isinstance(produced, AgentToolResult):
                 raise TypeError(f"handler returned {type(produced).__name__}")
-            if operation_id:
+            if durable is not None and operation_id:
                 durable.store.receipt(operation_id,redact_value(produced.model_dump(mode="json",exclude={"terminal_value"}),max_string=None,max_items=None),source="tool")
             return produced
         except asyncio.TimeoutError:
-            if operation_id:
-                durable.store.record_unknown(operation_id)
             return AgentToolResult(
                 status=ToolStatus.TIMEOUT,
                 summary=f"{name} timed out after {reg.spec.timeout_ms}ms",
                 error="timeout",
-                data={"execution_result":"unknown"} if operation_id else {},
+                data=unknown(),
             )
         except Exception as exc:  # noqa: BLE001
-            if operation_id:
-                durable.store.record_unknown(operation_id)
+            if bound_dispatch:
+                from shared.recovery_store import StaleOwner
+                from shared.task_budgets import TaskBudgetExhausted
+                from shared.task_control import TaskSteered
+                if isinstance(exc, (StaleOwner, TaskBudgetExhausted, TaskSteered)):
+                    raise
             return AgentToolResult(
                 status=ToolStatus.FAILED,
                 summary=f"{name} failed",
                 error=str(exc)[:500],
-                data={"execution_result":"unknown"} if operation_id else {},
+                data=unknown(),
             )
 
 

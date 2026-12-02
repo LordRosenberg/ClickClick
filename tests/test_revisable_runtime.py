@@ -9,6 +9,7 @@ from agent.revisable.dialogue import restore_dialogue
 from agent.revisable.session import ExecutionSession
 from agent.revisable.store import TaskStore
 from agent.revisable.tools import register_memory_tools
+from agent.session import AgentSession, ExecutorActionCapabilities
 from agent.tool_registry import AgentRole, AgentToolRegistry, ToolExecutionContext, ToolStatus
 from control_api.services import ObservabilityQueries
 from shared.artifacts import ArtifactStore
@@ -180,6 +181,52 @@ def test_action_catalog_rejects_parameters_dispatch_would_reject():
         )) == (kind == "type")
     validator.validate({**base, "action": {"type": "tap", "index": 0}})
     assert list(validator.iter_errors({**base, "action": {"type": "tap"}}))
+
+
+@pytest.mark.parametrize("session_class", [AgentSession, ExecutionSession])
+async def test_executor_uses_bound_device_actions_in_schema_and_validation(setup, session_class):
+    from jsonschema import Draft202012Validator
+
+    store, state = setup
+    session = session_class("executor", "test")
+    session.store, session.state = store, state
+    session.action_capabilities = ExecutorActionCapabilities.from_metadata({
+        "actions": ["tap_xy", "key", "drag", "sleep"],
+        "keys": ["enter", "delete", "escape", "CTRL+A"],
+        "unsupported": ["drag.hold_before_move"],
+    })
+    registry = session._build_registry({})
+    assert "search_installed_apps" not in {spec.name for spec in registry.specs_for_role("executor")}
+    parameters = registry.spec("submit_executor_step", "executor").parameters
+    schema = parameters.get("$defs", {}).get("Action") or parameters["properties"]["action"]
+    assert set(schema["properties"]["type"]["enum"]) == {"tap_xy", "key", "drag", "sleep"}
+    validate = Draft202012Validator(schema)
+    assert validate.is_valid({"type": "key", "key": "enter"})
+    assert validate.is_valid({"type": "key", "key": "escape"})
+    assert not validate.is_valid({"type": "key", "key": "menu"})
+    assert not validate.is_valid({"type": "key", "key": "CTRL+A"})
+    drag = {"type": "drag", "x": 1, "y": 2, "x2": 3, "y2": 4, "hold_before_move": True}
+    assert not validate.is_valid(drag)
+
+    ctx = context()
+    ctx.state["active_observation_id"] = "obs_3"
+    args = {"decision": "act", "summary": "Use the device"}
+    if session_class is ExecutionSession:
+        args["observation_id"] = "obs_3"
+    for action, field in [
+        ({"type": "home"}, "type"),
+        ({"type": "key", "key": "menu"}, "key"),
+        (drag, "hold_before_move"),
+    ]:
+        result = await registry.execute("submit_executor_step", {**args, "action": action}, ctx)
+        assert result.status == ToolStatus.INVALID_ARGUMENTS
+        assert field in result.data["invalid_fields"]
+        assert result.terminal_value is None
+    accepted = await registry.execute(
+        "submit_executor_step", {**args, "action": {"type": "key", "key": "escape"}}, ctx,
+    )
+    assert accepted.status == ToolStatus.SUCCEEDED
+    assert accepted.terminal_value.action.key == "escape"
 
 
 def test_runtime_updates_preserve_history_and_restore_after_compaction(setup):
@@ -864,6 +911,31 @@ def test_action_receipt_keeps_device_coordinates_out_of_dialogue_and_review(setu
     assert result.detail["dispatched_coordinates"]["y"] == 1783
 
 
+def test_literal_newline_rejection_explains_separate_enter_to_executor(setup):
+    from types import SimpleNamespace
+
+    from agent.revisable.roles import PlanExecutor
+    from shared.schemas import ActionResult, ExecutorStep
+
+    store, state = setup
+    result = ActionResult(
+        success=False,
+        message="osworld_editable_focus_required",
+        detail={"next_observation": "refresh_focus", "unverified_literal_controls": ["newline"]},
+    )
+    executor = SimpleNamespace(store=store, directive="act")
+    PlanExecutor.record_result(executor, ExecutorStep(summary="Type a command"), result, state)
+    visible = store.read_dialogue(state.revisable.dialogue_refs)
+    outcome = json.loads(visible[0]["content"])["action_result"]
+    assert outcome["success"] is False
+    status = outcome["input_status"]
+    assert "contains newline characters" in status
+    assert "no text was sent" in status
+    assert "Enter with a separate key action" in status
+    assert "literal multiline text" in status
+    assert "osworld_editable_focus_required" not in status
+
+
 @pytest.mark.asyncio
 async def test_compound_action_outcome_is_atomic_restorable_and_not_one_shot(setup):
     from types import SimpleNamespace
@@ -1126,6 +1198,128 @@ async def test_inline_notes_roll_back_together_when_one_source_is_invalid(setup)
     assert result.terminal_value is None
     assert store.records("note") == []
     assert "directive" not in ctx.state
+
+
+async def test_invalid_deferred_note_source_can_be_corrected_before_dispatch(setup):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from shared.recovery_context import ExecutionContext, current_execution
+
+    store, state = setup
+    session = ExecutionSession("executor", "test")
+    session.store, session.state = store, state
+    registry = session._build_registry({})
+    ctx = context()
+    ctx.state["active_observation_id"] = "obs_3"
+    args = {
+        "decision": "act",
+        "action": {"type": "tap_xy", "x": 1, "y": 1},
+        "summary": "Open the search form",
+        "observation_id": "obs_3",
+        "notes": [{
+            "note_key": "date",
+            "content": "Checked the current date",
+            "source_refs": ["1234567890abcdef" * 2],
+        }],
+    }
+    recovery_store = Mock(db=store.db, artifacts=None)
+    durable = ExecutionContext(recovery_store, SimpleNamespace(task_id=store.task_id), state)
+    token = current_execution.set(durable)
+    try:
+        rejected = await registry.execute("submit_executor_step", args, ctx)
+        assert rejected.status == ToolStatus.INVALID_ARGUMENTS
+        assert rejected.error == "invalid_note_source"
+        assert rejected.terminal_value is durable.local_write is None
+        assert "directive" not in ctx.state
+        assert not store.records("note")
+        recovery_store.prepare.assert_not_called()
+
+        args["notes"][0]["source_refs"] = ["obs_1"]
+        accepted = await registry.execute("submit_executor_step", args, ctx)
+        assert accepted.terminal_value is not None
+        durable.prepare_action(accepted.terminal_value.action)
+        recovery_store.prepare.assert_called_once()
+        assert store.get("note", "date")["payload"]["source_refs"] == ["obs_1"]
+    finally:
+        current_execution.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("old_length", "reference_count", "field", "limit"),
+    [(50, 20, "observation_ids", 20), (6000, 2, "content", 6000)],
+)
+@pytest.mark.parametrize(
+    ("device_serial", "platform"),
+    [("emulator-5554", "android"), ("ios:test", "ios"), ("desktop:linux", "linux")],
+)
+async def test_deferred_note_overflow_can_be_corrected_before_an_action(
+    setup, old_length, reference_count, field, limit, device_serial, platform
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from agent.revisable.tools import WriteNote, save_note
+    from shared.recovery_context import ExecutionContext, current_execution
+
+    fixture_store, state = setup
+    db = fixture_store.db
+    task = db.create_task(state.instruction, state, device_serial=device_serial)
+    store = TaskStore(db, fixture_store.artifacts, task.id)
+    observations = [f"screen_{index}" for index in range(reference_count + 1)]
+    for observation_id in observations:
+        store.put("observation", observation_id, {})
+    save_note(store, WriteNote(
+        note_key="slides", content="x" * old_length, observation_ids=observations[:-1],
+    ), state)
+    previous = store.get("note", "slides")
+
+    session = ExecutionSession("executor", "test")
+    session.store, session.state = store, state
+    session.action_capabilities = ExecutorActionCapabilities.from_metadata({
+        "actions": ["tap_xy"], "platform": platform,
+    })
+    registry = session._build_registry({})
+    ctx = context()
+    ctx.state["device_id"] = task.device_serial
+    ctx.state["active_observation_id"] = observations[-1]
+    args = {
+        "decision": "act",
+        "action": {"type": "tap_xy", "x": 1, "y": 1},
+        "summary": "Continue to the next slide",
+        "observation_id": observations[-1],
+        "notes": [{
+            "note_key": "slides",
+            "content": "Next slide",
+            "append": True,
+            "observation_ids": observations[-1:],
+        }],
+    }
+    recovery_store = Mock(db=db, artifacts=None)
+    durable = ExecutionContext(recovery_store, SimpleNamespace(task_id=task.id), state)
+    token = current_execution.set(durable)
+    try:
+        rejected = await registry.execute("submit_executor_step", args, ctx)
+        assert rejected.status == ToolStatus.INVALID_ARGUMENTS, rejected.error
+        assert rejected.error == "note_capacity_exceeded"
+        assert rejected.data["recoverable"] is True
+        assert rejected.data["note_key"] == "slides"
+        assert rejected.data["limits"][0]["field"] == field
+        assert rejected.data["limits"][0]["max_length"] == limit
+        assert rejected.terminal_value is durable.local_write is None
+        assert "directive" not in ctx.state
+        assert store.get("note", "slides") == previous
+
+        args["notes"][0]["note_key"] = "next-slide"
+        accepted = await registry.execute("submit_executor_step", args, ctx)
+        assert accepted.terminal_value is not None
+        assert len(store.records("note")) == 1
+        durable.prepare_action(accepted.terminal_value.action)
+        recovery_store.prepare.assert_called_once()
+        assert store.get("note", "next-slide")["payload"]["observation_ids"] == observations[-1:]
+        assert store.get("note", "slides") == previous
+    finally:
+        current_execution.reset(token)
 
 
 async def test_cancellation_after_model_reply_prevents_device_dispatch(tmp_path, monkeypatch):
@@ -1586,11 +1780,84 @@ async def test_completion_preserves_answer_format_without_appending_reason(
     try:
         assert await runtime.run_task(task.id) == TaskStatus.SUCCEEDED
         assert db.get_task(task.id).state.revisable.completion_reason == answer
+        assert db.get_task(task.id).state.revisable.stop_reason is None
         assert driver.actions == []
         assert calls[-1] == (
             "submit_planner_decision" if architecture == "plan_executor"
             else "submit_reviewer_decision"
         )
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("role", ["planner", "reviewer"])
+@pytest.mark.parametrize(("explicit", "decisions", "cite", "expected"), [
+    (False, ["inconclusive"], False, None),
+    (True, ["not_completed"], False, "not_completed"),
+    (True, ["infeasible", "not_completed"], False, "not_completed"),
+    (True, ["infeasible"], True, "infeasible"),
+])
+async def test_terminal_outcomes_are_explicit_only_in_the_opted_in_profile(
+    tmp_path, monkeypatch, role, explicit, decisions, cite, expected
+):
+    from agent.runtime import create_orchestrator
+    from agent.traces import TraceWriter
+    from driver.fixture import FixtureDriver
+    from shared.schemas import TaskStatus
+
+    settings = Settings(
+        _env_file=None, data_dir=tmp_path, agent_architecture="plan_reviewer", default_model="test",
+    )
+    driver = FixtureDriver()
+    artifacts = ArtifactStore(settings.artifacts_dir)
+    db = Database(settings.db_path)
+    runtime = create_orchestrator(
+        db, TraceWriter(db, artifacts), settings=settings, artifacts=artifacts, driver=driver,
+        explicit_task_outcomes=explicit,
+    )
+    state = AgentState(instruction="Edit the file at the specified location")
+    state.revisable.next_role = role
+    task = db.create_task(state.instruction, state, device_serial=driver.serial)
+    calls = []
+
+    async def complete(model, messages, *, tools, **kwargs):
+        name = f"submit_{role}_decision"
+        next_decision = decisions[len(calls)]
+        calls.append(name)
+        tool = next(tool for tool in tools if tool["function"]["name"] == name)
+        properties = tool["function"]["parameters"]["properties"]
+        values = set(properties["decision"]["enum"])
+        assert "infeasible" not in properties
+        assert ("inconclusive" in values) is not explicit
+        assert ({"not_completed", "infeasible"} <= values) is explicit
+        assert ("`inconclusive`" in messages[0]["content"]) is not explicit
+        assert ("verified missing prerequisite" in messages[0]["content"]) is explicit
+        assert ("report `not_completed`" in messages[0]["content"]) is False
+        if len(calls) > 1:
+            assert "infeasible requires a reason and cited observations" in json.dumps(messages)
+        args = {
+            "decision": next_decision,
+            "reason": "The required file is absent" if cite else "I cannot confirm completion",
+        }
+        if cite:
+            context = next(
+                json.loads(message["content"])
+                for message in messages
+                if isinstance(message.get("content"), str)
+                and message["content"].startswith('{"original_instruction"')
+            )
+            args["source_refs"] = [context["current_observation_id"]]
+        return response((name, args))
+
+    monkeypatch.setattr("agent.session.complete", complete)
+    try:
+        assert await runtime.run_task(task.id) == TaskStatus.FAILED
+        final = db.get_task(task.id)
+        prefix = "review" if role == "reviewer" else role
+        assert final.failure_reason.startswith(f"{prefix}_{decisions[-1]}:")
+        assert final.state.revisable.stop_reason == expected
+        assert calls == [f"submit_{role}_decision"] * len(decisions)
+        assert driver.actions == []
     finally:
         db.close()
 

@@ -41,6 +41,8 @@ def setup_browser(home):
 
 
 def main():
+    from driver import ios_setup
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path)
     subs = parser.add_subparsers(dest="operation", required=True)
@@ -64,6 +66,9 @@ def main():
     pair.add_argument("endpoint")
     connect = subs.add_parser("connect")
     connect.add_argument("endpoint")
+    ios_setup.add_arguments(subs.add_parser("ios", help="Diagnose and prepare an iPhone"))
+    native_desktop = subs.add_parser("desktop", help="Diagnose local native desktop control")
+    native_desktop.add_argument("command", choices=("doctor", "request-access"))
     for op in ("register", "export"):
         p = subs.add_parser(op)
         p.add_argument("--client", default="generic" if op == "export" else "codex")
@@ -131,8 +136,21 @@ def main():
             service.native("start", home)
             emit(service.wait_ready(home))
             return
+        if args.operation == "ios":
+            for name in ("go_ios", "signed_runner"):
+                if value := getattr(args, name, ""):
+                    setattr(args, name, str(Path(value).expanduser().resolve()))
+            activate(home)
+            result = ios_setup.run(args)
+            if result is not None:
+                emit(result)
+            return
         activate(home)
-        if args.operation in {"serve", "backend", "http-mcp"}:
+        if args.operation == "desktop":
+            from driver.desktop_setup import execute
+
+            emit(asyncio.run(execute(args.command)))
+        elif args.operation in {"serve", "backend", "http-mcp"}:
             home.joinpath("data").mkdir(exist_ok=True)
             # File logs also work under Windows pythonw (no stdout/stderr).
             name = {"serve": "service", "backend": "backend", "http-mcp": "mcp-http"}[args.operation]

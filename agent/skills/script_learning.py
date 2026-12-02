@@ -73,7 +73,8 @@ For repair, decide whether the native failure is explained and the takeover evid
 same postcondition without changing unaffected steps. A valid schema, a runtime success label, or
 a familiar action alone is insufficient. Reject if any required observation, action linkage,
 dependency or effect is missing or uncertain. Never authorize actions, publication, or replay.
-Return JSON with decision (accept or reject), script_hash (copy the exact supplied hash), and reason."""
+Return JSON with decision (accept or reject) and reason. Explain a rejection in the task's language
+and identify the affected step or condition when possible. Do not quote submitted values or secrets."""
 
 _NATIVE_NODE = re.compile(r"^(?P<indent> *)(?:\[(?P<index>\d+)\]\s+)?(?P<role>[A-Za-z][\w.$]*)(?:\s+|$)")
 _FIELD = re.compile(r"(raw_text|raw_a11y_label|raw_hint)=")
@@ -91,7 +92,7 @@ class _Review(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     decision: Literal["accept", "reject"]
-    script_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    script_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     reason: str = Field(min_length=1, max_length=1500)
 
 
@@ -382,7 +383,7 @@ def _trace(task: TaskRecord, store: TaskStore, *, takeover_for: str | None = Non
     return evidence
 
 
-def _selector_literals(fields, values, *, selector=None) -> dict:
+def _selector_literals(fields, values, *, selector=None, allow_role_only=False) -> dict:
     selector = fields.model_dump(exclude_none=True) if selector is None else selector
     if selector.keys() - {"resource_id", "role", "text", "desc", "hint", "text_parameter", "text_prefix", "focused"}:
         raise _Reject("selector_outside_native_evidence")
@@ -393,7 +394,7 @@ def _selector_literals(fields, values, *, selector=None) -> dict:
         selector.pop("text_parameter")
         selector.pop("text_prefix", None)
         selector["text"] = expected
-    if not selector.keys() - {"role", "focused"}:
+    if not selector.keys() - {"role", "focused"} and not (allow_role_only and selector.get("role")):
         raise _Reject("selector_has_no_distinguishing_value")
     return selector
 
@@ -411,7 +412,7 @@ def _has_ancestor(node, frame, ancestor) -> bool:
     return False
 
 
-def _matches(target, frame, values, *, actionable=False) -> list[dict]:
+def _matches(target, frame, values, *, actionable=False, structure=False) -> list[dict]:
     selector = target.model_dump(exclude_none=True)
     if "occurrence" in selector:
         # Native history records the tree order and action indices, but no
@@ -423,12 +424,25 @@ def _matches(target, frame, values, *, actionable=False) -> list[dict]:
     if target.ancestor is not None:
         if not frame.ancestry_available:
             raise _Reject("selector_ancestor_not_grounded")
-        ancestor = _selector_literals(target.ancestor, values)
-    selector = _selector_literals(target, values, selector=selector)
+        ancestor = _selector_literals(target.ancestor, values, allow_role_only=True)
+    selector = _selector_literals(target, values, selector=selector, allow_role_only=structure)
     matches = [node for node in frame.nodes if (not actionable or "index" in node)
                and _matches_literals(node, selector)
                and (ancestor is None or _has_ancestor(node, frame, ancestor))]
     return matches if count is None or len(matches) == count else []
+
+
+def _structure_check(target) -> bool:
+    return target.model_dump(exclude_none=True).keys() == {"role", "ancestor"}
+
+
+def _condition_matches(condition, frame, values) -> list[dict]:
+    return _matches(condition.target, frame, values, structure=_structure_check(condition.target))
+
+
+def _condition_present(condition, frame, values) -> bool:
+    matches = _condition_matches(condition, frame, values)
+    return bool(matches) if _structure_check(condition.target) else len(matches) == 1
 
 
 def _check_conditions(conditions, frame, values) -> None:
@@ -437,9 +451,10 @@ def _check_conditions(conditions, frame, values) -> None:
         if condition.type == "app_is" and condition.app_id == frame.app:
             continue
         if (condition.type != "target_present" or condition.visual is not None
-                or len(_matches(condition.target, frame, values)) != 1):
+                or not _condition_present(condition, frame, values)):
             raise _Reject("script_condition_not_grounded")
-        positive = True
+        if not _structure_check(condition.target):
+            positive = True
     if not positive:
         raise _Reject("script_check_has_no_observable_target")
 
@@ -480,7 +495,7 @@ def _check_path(steps, evidence: list[_Evidence], *, parameter_names) -> dict[st
         _check_native_action(step.action, item, values)
         _check_conditions(step.before, item.before, values)
         _check_conditions(step.after, item.after, values)
-        if not any(condition.type == "target_present" and not _matches(condition.target, item.before, values)
+        if not any(condition.type == "target_present" and not _condition_matches(condition, item.before, values)
                    for condition in step.after):
             raise _Reject("script_step_has_no_observable_progress")
     return values
@@ -500,7 +515,7 @@ def _reject_input_literals(value, inputs) -> None:
 def _bind_goal_check(script, first, last, values):
     _check_conditions(script.initial, first, values)
     _check_conditions(script.final, last, values)
-    if not any(condition.type == "target_present" and not _matches(condition.target, first, values)
+    if not any(condition.type == "target_present" and not _condition_matches(condition, first, values)
                for condition in script.final):
         raise _Reject("script_final_does_not_distinguish_goal_from_start")
 
@@ -585,7 +600,8 @@ async def _ask_recording_reply(settings, budget, model, role, system, packet, sc
 
 async def _review_candidate(settings, budget, task, script, evidence, *, base=None, assisted_receipt=None,
                             assisted_run_hash=None,
-                            recording_frames=None, recording_modes=None, visual_parts=(), selection_evidence=None):
+                            recording_frames=None, recording_modes=None, visual_parts=(), selection_evidence=None,
+                            input_bindings=(), terminal_evidence=None):
     bound_hash = script_fingerprint(script)
     body = script.model_dump(mode="json")
     provenance = {"task_id": task.id, "goal": task.instruction,
@@ -613,6 +629,14 @@ async def _review_candidate(settings, budget, task, script, evidence, *, base=No
         }
         provenance["source_hash"] = digest({"original": provenance["source_hash"], "selection": provenance["selection"]})
         comparison["recording_selection"] = selection_evidence
+    if input_bindings:
+        comparison["verified_input_bindings"] = input_bindings
+    if terminal_evidence:
+        provenance["terminal_observation"] = {
+            "event": terminal_evidence["event"], "source": terminal_evidence["observation"]["source"],
+        }
+        provenance["source_hash"] = digest({"original": provenance["source_hash"], "terminal": terminal_evidence})
+        comparison["terminal_evidence"] = terminal_evidence
     if base is not None:
         provenance["base_hash"] = script_fingerprint(base)
         provenance["assisted_run_hash"] = assisted_run_hash
@@ -622,8 +646,32 @@ async def _review_candidate(settings, budget, task, script, evidence, *, base=No
         packet["app_id"] = script.app_id
     model = (settings.skill_reviewer_model or "").strip() or resolve_learner_model(settings)
     system = REVIEW_SYSTEM
+    if recording_modes is not None:
+        system += ("\nAssess each before and after condition against the task and the action. Reject incidental "
+                   "recorded state as a prerequisite and reject a missing prerequisite that could allow the "
+                   "action on the wrong screen or object. A normal opening launch can have no screen "
+                   "prerequisite. Its prior foreground app is historical context. Check that the expected "
+                   "post-launch screen enables the next step. For all steps, reject an outcome check that can "
+                   "be satisfied by unrelated or stale content or that fails to establish the required effect. "
+                   "Reject checks that depend on exact recommendation titles, authors, counts, timestamps "
+                   "or suggestions if they are unrelated to the task. A uniquely identifiable required control "
+                   "can establish readiness while the surrounding content changes. A structural descendant check "
+                   "must be paired with a concrete screen identifier. Verify the structure appears in the "
+                   "completed result and distinguishes it from loading or suggestions. It is valid to check "
+                   "for one or more result entries without fixing their content or count.")
+    if input_bindings:
+        system += ("\nEach verified_input_bindings entry is computed by the compiler from the original "
+                   "text action and links the exact event, its runtime parameter, and the checked observation. "
+                   "literal_occurs_in_task_instruction says only whether the recorded input appears verbatim in the goal. "
+                   "Raw typed values are intentionally omitted from these entries. A required runtime parameter "
+                   "is valid without an inline value. Check whether the verified bindings and conditions cover the goal.")
+    if terminal_evidence:
+        system += ("\nterminal_evidence is an accepted same-app finish observation after the last dispatched action. "
+                   "The script must wait for the grounded end condition before completing. A loaded result, explicit "
+                   "empty state, or other observable completion evidence can establish an asynchronous outcome. "
+                   "The query and navigation controls alone are insufficient.")
     if selection_evidence is not None:
-        system += ("\nReview this selected recording as an unverified draft. Accept only when the retained "
+        system += ("\nReview this recording with later observations or selected actions as an unverified draft. Accept only when the retained "
                    "actions cover the goal, excluded confirmations concern incidental preparation, and "
                    "the runtime checks each inferred transition before another action. A later recorded "
                    "observation grounds the expected condition, not causal proof of skipping actions. "
@@ -644,11 +692,14 @@ async def _review_candidate(settings, budget, task, script, evidence, *, base=No
     else:
         raw = await _ask(settings, budget, model, "skill_reviewer", system, packet, visual_parts=visual_parts)
         review = _Review.model_validate(raw)
-    if review.script_hash != bound_hash or review.decision != "accept":
-        return _result(budget, "rejected", "script_reviewer_rejected", review=review.model_dump())
+    if review.script_hash is not None and review.script_hash != bound_hash:
+        return _result(budget, "rejected", "script_review_binding_mismatch")
+    bound_review = {**review.model_dump(), "script_hash": bound_hash}
+    if review.decision == "reject":
+        return _result(budget, "rejected", "script_reviewer_rejected", review=bound_review)
     return _result(budget, "candidate", "candidate_reviewed_replay_required", candidate={
         "script": body, "script_hash": bound_hash, "provenance": provenance,
-        "review": review.model_dump(), "replay_required": True,
+        "review": bound_review, "replay_required": True,
     })
 
 

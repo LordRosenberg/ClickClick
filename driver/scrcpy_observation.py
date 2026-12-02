@@ -1,4 +1,4 @@
-"""Provider-neutral primitives for scrcpy-backed observations.
+"""Decoder and provider for scrcpy-backed observations.
 
 This module contains no agent/model types. Driver-owned transport, decode and
 frame selection feed task observations; Console reads their saved artifacts.
@@ -6,137 +6,15 @@ frame selection feed task observations; Console reads their saved artifacts.
 from __future__ import annotations
 
 import asyncio
-from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 import time
 from typing import Any, Callable, TYPE_CHECKING
 
+from driver.frame_stream import FrameGeometry, FrameHandle, FrameRing, TemporalResult
 from driver.observation_deadline import SCRCPY_START_ATTEMPT_TIMEOUT_MS
 
 if TYPE_CHECKING:
     from driver.scrcpy_stream import ConsumerLease, ScrcpyRegistry, ScrcpySession
-
-
-@dataclass(frozen=True)
-class FrameGeometry:
-    """Immutable mapping between decoded stream pixels and driver coordinates."""
-    stream_width: int
-    stream_height: int
-    device_width: int
-    device_height: int
-    rotation: int = 0
-    crop_left: int = 0
-    crop_top: int = 0
-    crop_width: int | None = None
-    crop_height: int | None = None
-    timestamp: float = 0.0
-    generation: int = 0
-
-    def frame_to_device(self, x: float, y: float) -> tuple[float, float]:
-        w = self.crop_width or self.stream_width
-        h = self.crop_height or self.stream_height
-        x, y = x + self.crop_left, y + self.crop_top
-        r = self.rotation % 360
-        if r == 90:
-            x, y, w, h = self.stream_height - y, x, h, w
-        elif r == 180:
-            x, y = self.stream_width - x, self.stream_height - y
-        elif r == 270:
-            x, y, w, h = y, self.stream_width - x, h, w
-        return x * self.device_width / w, y * self.device_height / h
-
-    def device_to_frame(self, x: float, y: float) -> tuple[float, float]:
-        # Invert affine transform by testing the rotated logical dimensions.
-        r = self.rotation % 360
-        w = self.crop_width or self.stream_width
-        h = self.crop_height or self.stream_height
-        if r in (90, 270):
-            x, y = x * h / self.device_width, y * w / self.device_height
-        else:
-            x, y = x * w / self.device_width, y * h / self.device_height
-        if r == 90:
-            x, y = y, self.stream_height - x
-        elif r == 180:
-            x, y = self.stream_width - x, self.stream_height - y
-        elif r == 270:
-            x, y = self.stream_width - y, x
-        return x - self.crop_left, y - self.crop_top
-
-
-@dataclass(frozen=True)
-class FrameHandle:
-    data: bytes
-    timestamp: float
-    generation: int
-    geometry: FrameGeometry
-    frame_id: int = 0
-
-
-@dataclass(frozen=True)
-class TemporalResult:
-    status: str
-    frames: tuple[FrameHandle, ...] = ()
-    available_from: float | None = None
-    available_to: float | None = None
-    detail: str = ""
-
-
-@dataclass
-class FrameRing:
-    retention_seconds: float = 5.0
-    max_bytes: int = 16 * 1024 * 1024
-    _frames: deque[FrameHandle] = field(default_factory=deque, init=False)
-    _bytes: int = field(default=0, init=False)
-    _next_ids: dict[int, int] = field(default_factory=dict, init=False, repr=False)
-
-    def append(self, frame: FrameHandle) -> FrameHandle:
-        next_id = self._next_ids.get(frame.generation, 0) + 1
-        self._next_ids[frame.generation] = next_id
-        frame = replace(frame, frame_id=next_id)
-        self._frames.append(frame)
-        self._bytes += len(frame.data)
-        self._trim(frame.timestamp)
-        return frame
-
-    def clear(self) -> None:
-        """Discard retained pixels without reusing generation-local frame ids."""
-        self._frames.clear()
-        self._bytes = 0
-
-    def _trim(self, now: float) -> None:
-        while self._frames and (self._bytes > self.max_bytes or now - self._frames[0].timestamp > self.retention_seconds):
-            self._bytes -= len(self._frames.popleft().data)
-
-    @property
-    def bounds(self) -> tuple[float | None, float | None]:
-        return (self._frames[0].timestamp, self._frames[-1].timestamp) if self._frames else (None, None)
-
-    def latest(self, *, generation: int, after_id: int = -1) -> FrameHandle | None:
-        return next(
-            (
-                frame
-                for frame in reversed(self._frames)
-                if frame.generation == generation and frame.frame_id > after_id
-            ),
-            None,
-        )
-
-    def query(self, start: float, end: float, count: int = 3, *, generation: int | None = None) -> TemporalResult:
-        lo, hi = self.bounds
-        if not self._frames:
-            return TemporalResult("unavailable", available_from=lo, available_to=hi, detail="decoder has no frames")
-        selected = [f for f in self._frames if start <= f.timestamp <= end and (generation is None or f.generation == generation)]
-        generations = {f.generation for f in selected}
-        if len(generations) > 1:
-            return TemporalResult("partial", tuple(selected[:count]), lo, hi, "generation discontinuity")
-        if len(selected) < count:
-            return TemporalResult("partial", tuple(selected), lo, hi, "history expired or insufficient samples")
-        if count == 1:
-            selected = [selected[-1]]
-        else:
-            # evenly select ordered samples without duplicate indices
-            selected = [selected[round(i * (len(selected)-1) / (count-1))] for i in range(count)]
-        return TemporalResult("ok", tuple(selected), lo, hi)
 
 
 class PyAVDecoder:
@@ -538,8 +416,9 @@ class ScrcpyObservationProvider:
         self._publish_pending()
         if self.decoder.status != "healthy":
             lo, hi = self.ring.bounds
-            return TemporalResult("unavailable", available_from=lo, available_to=hi, detail=self.decoder.status)
-        return self.ring.query(start, end, count, generation=self.generation)
+            return TemporalResult("unavailable", available_from=lo, available_to=hi, detail=self.decoder.status,
+                                  provider="scrcpy")
+        return replace(self.ring.query(start, end, count, generation=self.generation), provider="scrcpy")
 
     @staticmethod
     def decoder_available() -> bool:

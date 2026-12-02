@@ -99,6 +99,7 @@ export interface RevisablePlan {
 export interface ScriptGeneration {
     status: "waiting" | "queued" | "running" | "verifying" | "draft" | "blocked" | "error";
     reason?: string;
+    review?: { decision: "reject"; reason: string };
     bundle_ref?: string;
     script_hash?: string;
     verification_status?: string;
@@ -136,6 +137,9 @@ export interface Task {
 }
 export interface DeviceInfo {
     platform?: string;
+    desktop_id?: string;
+    backend?: "native" | "cua";
+    scope?: "window" | "display" | "background_window";
     /** Binding key for create/busy (``lab-a/SERIAL`` on remote hubs; bare serial locally). */
     key: string;
     /** Remote hub id, ``local``, or ``fixture``. */

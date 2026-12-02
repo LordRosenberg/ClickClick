@@ -6,6 +6,7 @@ import math
 
 from PIL import Image, ImageDraw
 
+from agent.observation_space import make_registry_entry
 from agent.tool_registry import ToolAttachment
 
 
@@ -36,6 +37,15 @@ def validate_region(value):
     return value
 
 
+def supports_native_screen_detail(driver) -> bool:
+    if getattr(driver, "screen_detail_available", None) is False:
+        return False
+    capabilities = getattr(driver, "capabilities", None)
+    if isinstance(capabilities, dict) and capabilities.get("screen_detail") is False:
+        return False
+    return callable(getattr(driver, "capture_native_frame", None))
+
+
 class NativeCaptureDriver:
     """Use the existing fenced capture transaction without the reduced stream."""
     def __init__(self, driver):
@@ -44,11 +54,15 @@ class NativeCaptureDriver:
     def __getattr__(self, name):
         return getattr(self.driver, name)
 
+    @property
+    def frame_stream_device(self):
+        return getattr(self.driver, "frame_stream_device", self.driver)
+
     async def capture_deadline_frame(self, deadline):
         return await self.driver.capture_native_frame(deadline)
 
 
-def detail_attachments(package, region=None, artifacts=None):
+def detail_attachments(package, region=None, artifacts=None, *, registry=None):
     """Crop one immutable native capture; never upsample or attach old tree boxes."""
     image = Image.open(io.BytesIO(package.clean_png)).convert("RGB")
     width, height = image.size
@@ -76,14 +90,24 @@ def detail_attachments(package, region=None, artifacts=None):
         pictures.append((f"Reading tile {number}; native bounds {box} of {width}x{height}; read-only", crop, box))
     attachments = []
     for label, picture, box in pictures:
+        tile_id = None
+        if box is not None and registry is not None:
+            tile_id = f"{package.observation_id}/tile-{len(attachments)}"
+            registry.register_detail(make_registry_entry(
+                observation_id=tile_id, coordinate_space_id=tile_id, ui=package.ui,
+                actionable=True, index_actionable=False,
+                captured_monotonic_ms=package.captured_monotonic_ms,
+                model_image_size=picture.size, frame_geometry=image.size, crop_box=box,
+            ).model_copy(update={"elements": ()}), parent_id=package.observation_id)
+            label = f"Detail tile {tile_id}; choose coordinates in this image and submit detail_tile={tile_id}"
         output = io.BytesIO()
         picture.save(output, format="PNG")
         content = output.getvalue()
         ref = artifacts.save_bytes("screen_detail", content, suffix=".png") if artifacts else None
         attachments.append(ToolAttachment(
             label=label, content=content, artifact_ref=ref,
-            indexed_targets_available=False, actionable_coordinate_reference=False,
-            observation_id=package.observation_id, image_size=picture.size,
+            indexed_targets_available=False, actionable_coordinate_reference=tile_id is not None,
+            observation_id=tile_id or package.observation_id, image_size=picture.size,
             frame_geometry=image.size, crop_box=box,
             timestamp_ms=package.captured_monotonic_ms,
         ))

@@ -753,7 +753,7 @@ async def test_stream_temporal_uses_one_ending_tree_for_three_ring_images():
 
         def query_stream_temporal(self, *args):
             self.query_args = args
-            return SimpleNamespace(frames=handles, status="ok")
+            return SimpleNamespace(frames=handles, status="ok" if len(handles) == args[2] else "partial")
 
         async def current_foreground_identity(self, *, timeout_s=None):
             return {
@@ -800,6 +800,7 @@ async def test_stream_temporal_uses_one_ending_tree_for_three_ring_images():
     assert driver.query_args is not None
     assert driver.query_args[0] >= started
     assert driver.query_args[1] - driver.query_args[0] == pytest.approx(0.8)
+    assert driver.query_args[2] == 3
     assert result.temporal_complete is True
     assert [frame.ui.app_id for frame in result.frames] == ["", "", "com.example"]
 

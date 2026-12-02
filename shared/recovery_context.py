@@ -2,11 +2,27 @@
 
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 import uuid
 
 from shared.recovery_store import RecoveryStore
 
 current_execution = ContextVar("durable_task_execution", default=None)
+
+
+def is_ios_recovery_binding(device_key: str) -> bool:
+    return device_key.split("/", 1)[-1].startswith("ios:")
+
+
+def ios_session_parameters(driver, owner) -> dict:
+    if not is_ios_recovery_binding(owner.device_key) or not callable(getattr(driver, "fence_device", None)):
+        return {}
+    return {"owner": {
+        "device_key": owner.device_key,
+        "task_id": owner.task_id,
+        "epoch": owner.epoch,
+        "device_fence": owner.device_fence,
+    }}
 
 
 def check_owner(task_id=None, *, allow_stopped=False):
@@ -101,8 +117,18 @@ class DurableDriver:
     def __init__(self, driver, context, journal):
         self._driver, self._context, self._journal = driver, context, journal
 
+    @property
+    def frame_stream_device(self):
+        """Observations and passive readers refer to the same device instance."""
+        return self._driver
+
     def __getattr__(self, name):
-        return getattr(self._driver, name)
+        method = getattr(self._driver, name)
+        if name in {"begin_task_session", "end_task_session"}:
+            parameters = ios_session_parameters(self._driver, self._context.owner)
+            if parameters:
+                return partial(method, **parameters)
+        return method
 
     async def act(self, action):
         context = current_execution.get() or self._context
@@ -117,7 +143,10 @@ class DurableDriver:
         else:
             result = await self._journal.act(envelope, lambda: self._driver.act(action))
         if result.detail.get("execution_result")=="unknown":
-            context.store.record_unknown(operation_id,evidence={"status":"unknown_from_driver"})
+            context.store.record_unknown(operation_id,evidence={
+                "status": "unknown_from_driver",
+                "subactions": result.detail.get("phases") or result.detail.get("execution_subactions", []),
+            })
             from shared.recovery_runtime import InfrastructureInterrupted
             raise InfrastructureInterrupted("driver_returned_unknown_execution")
         else:

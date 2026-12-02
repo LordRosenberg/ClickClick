@@ -5,7 +5,7 @@ from httpx import ASGITransport, AsyncClient
 
 from driver.fixture import FixtureDriver
 from driver.rpc_server import create_driver_app
-from driver.stubs import IOSDriver, WindowsDriver
+from driver.stubs import WindowsDriver
 from shared.protocol import UnsupportedPlatformError
 from shared.schemas import Action
 
@@ -36,11 +36,9 @@ async def test_driver_rpc_asgi():
 
 
 @pytest.mark.asyncio
-async def test_windows_ios_stubs():
+async def test_windows_stub():
     with pytest.raises(UnsupportedPlatformError):
         await WindowsDriver().get_ui_state()
-    with pytest.raises(UnsupportedPlatformError):
-        await IOSDriver().act(Action(type="tap", index=0))
     with pytest.raises(UnsupportedPlatformError):
         await WindowsDriver().current_foreground_identity()
 

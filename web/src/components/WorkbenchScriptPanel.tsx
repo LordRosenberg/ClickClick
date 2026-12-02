@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileCode2, Play } from "lucide-react";
+import { Download, FileCode2, Play, RotateCcw } from "lucide-react";
 import { Link } from "react-router-dom";
-import { approveScriptGeneration, deviceLabel, getScriptActivity, listDevices, replayScriptDraft, type ManualScriptReplay } from "@/api/client";
+import { approveScriptGeneration, deviceLabel, getScriptActivity, listDevices, regenerateScriptDraft, replayScriptDraft, type ManualScriptReplay } from "@/api/client";
 import type { RoleCall } from "@/api/types";
 import type { WorkbenchObservation } from "@/components/WorkbenchScreen";
 import { HarnessInputTree } from "@/components/HarnessInputTree";
@@ -26,6 +26,11 @@ export const scriptVerificationMessages: Record<string, string> = {
   blocked: "脚本草稿已生成，暂不能复验", error: "脚本草稿已生成，复验失败",
 };
 
+export const scriptFailureMessages: Record<string, string> = {
+  script_reviewer_rejected: "脚本未通过审查",
+  script_review_binding_mismatch: "审查结果与当前草稿不匹配",
+};
+
 const reviewLabels: Record<string, string> = { pending: "待审查", accept: "审查通过", reject: "审查未通过" };
 
 function ScriptFields({ fields }: { fields: [string, unknown][] }) {
@@ -47,6 +52,7 @@ function ReplayDraftForm({ taskId, draft, onClose, onStarted }: {
   const devices = useQuery({ queryKey: ["devices"], queryFn: listDevices, refetchInterval: 5000 });
   const online = devices.data?.filter(item =>
     item.driver_id === "local" && (item.platform ?? "android") === "android" && item.state === "device") ?? [];
+  const allDevicesBusy = online.length > 0 && online.every(item => item.busy);
   const [deviceKey, setDeviceKey] = useState("");
   const replay = useMutation({
     mutationFn: (parameters: Record<string, string>) => {
@@ -80,6 +86,13 @@ function ReplayDraftForm({ taskId, draft, onClose, onStarted }: {
         </option>)}
       </select>
     </label>
+    {allDevicesBusy && <div className="grid gap-1 text-sm text-text-mute">
+      <p role="status">{t("已连接的 Android 设备均被占用。")}</p>
+      {online.map(item => item.busy_task_id && <Link className="w-fit underline" key={item.key}
+        to={`/tasks/${encodeURIComponent(item.busy_task_id)}`}>
+        {t("查看 {value0} 的占用任务", { value0: deviceLabel(item) })}
+      </Link>)}
+    </div>}
     {Object.entries(draft.parameters).map(([name, definition]) => <label className="grid gap-1" key={name}>
       {name}
       <textarea className="wb-script-parameter" name={name} rows={2} required
@@ -119,6 +132,10 @@ export function WorkbenchScriptPanel({ taskId, calls, onObservation, onSourceSte
     mutationFn: () => approveScriptGeneration(taskId),
     onSuccess: () => void cache.invalidateQueries({ queryKey: key }),
   });
+  const regenerate = useMutation({
+    mutationFn: () => regenerateScriptDraft(taskId),
+    onSuccess: () => void cache.invalidateQueries({ queryKey: key }),
+  });
   const data = query.data;
   const generation = data?.generation;
   const review = data?.review;
@@ -126,10 +143,12 @@ export function WorkbenchScriptPanel({ taskId, calls, onObservation, onSourceSte
   const unreviewedDraft = generation?.status === "draft" && !generation.verification_status && review?.decision === "pending";
   const reviewStatus = review?.decision ? t(unreviewedDraft ? "未审查" : reviewLabels[review.decision] ?? review.decision) : undefined;
   const statusMessage = generation && (unreviewedDraft ? "草稿已保存，未审查"
-    : scriptVerificationMessages[generation.verification_status ?? ""] ?? scriptMessages[generation.status]);
-  const statusReason = generation?.verification_reason || generation?.reason;
+    : scriptVerificationMessages[generation.verification_status ?? ""]
+      ?? scriptFailureMessages[generation.reason ?? ""] ?? scriptMessages[generation.status]);
+  const statusReason = generation?.reason === "script_reviewer_rejected"
+    ? review ? undefined : t("这条历史记录未保存具体审查理由。")
+    : generation?.verification_reason || (scriptFailureMessages[generation?.reason ?? ""] ? undefined : generation?.reason);
   const run = data?.runs.find(item => item.task_id === runId) ?? data?.runs.at(-1);
-  const manualActive = data?.runs.some(item => item.kind === "manual" && taskIsNonterminal(item.status));
   const runLabel = (item: NonNullable<typeof run>) =>
     t(item.kind === "manual" ? "手动试跑 {value0}" : "回放 {value0}", { value0: item.attempt });
   const stateLabel = run && (taskStatusLabel[run.status as keyof typeof taskStatusLabel] || run.status);
@@ -149,8 +168,12 @@ export function WorkbenchScriptPanel({ taskId, calls, onObservation, onSourceSte
             </div>
           </div>
           <div className="wb-script-actions">
+            {data?.can_regenerate && <button className="wb-button wb-script-approve" type="button"
+              disabled={regenerate.isPending} onClick={() => regenerate.mutate()}>
+              <RotateCcw size={14} aria-hidden />{t("从历史轨迹重新生成草稿")}
+            </button>}
             {data?.manual_replay && <button className="wb-button wb-script-approve" type="button" aria-expanded={replayOpen}
-              disabled={manualActive} onClick={() => setReplayOpen(open => !open)}>
+              onClick={() => setReplayOpen(open => !open)}>
               <Play size={14} aria-hidden />{t("试跑草稿")}
             </button>}
             {generation.bundle_ref && <a className="wb-button" href={`/api/tasks/${encodeURIComponent(taskId)}/script-generation/download`}>
@@ -170,6 +193,7 @@ export function WorkbenchScriptPanel({ taskId, calls, onObservation, onSourceSte
             void cache.invalidateQueries({ queryKey: ["devices"] });
           }} />}
         {approve.isError && <p role="alert" className="wb-script-error">{t("脚本登记失败，请核对复验结果")}</p>}
+        {regenerate.isError && <p role="alert" className="wb-script-error">{t("未能重新生成脚本草稿")}</p>}
         <TabsList className="wb-script-nav" aria-label={t("脚本录制与回放")}>
           <TabsTrigger value="record">{t("脚本步骤")}</TabsTrigger>
           {hasSource && <TabsTrigger value="source">{t("来源轨迹")}</TabsTrigger>}

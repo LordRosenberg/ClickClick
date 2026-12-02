@@ -120,6 +120,7 @@ class ObservationRegistry:
 
     def __init__(self) -> None:
         self._entries: dict[str, ObservationRegistryEntry] = {}
+        self._detail_owners: dict[str, str] = {}
         self.active_observation_id: str = ""
 
     def register(self, entry: ObservationRegistryEntry, *, make_active: bool = False) -> None:
@@ -134,6 +135,17 @@ class ObservationRegistry:
 
     def get(self, observation_id: str) -> ObservationRegistryEntry | None:
         return self._entries.get(observation_id)
+
+    def register_detail(self, entry: ObservationRegistryEntry, *, parent_id: str) -> None:
+        if self._detail_owners.get(entry.observation_id, parent_id) != parent_id:
+            raise ValueError("detail tile ownership is immutable")
+        self.register(entry)
+        self._detail_owners[entry.observation_id] = parent_id
+
+    def detail_basis(self, tile_id: str, parent_id: str) -> ObservationRegistryEntry | None:
+        if parent_id == self.active_observation_id and self._detail_owners.get(tile_id) == parent_id:
+            return self.get(tile_id)
+        return None
 
     def clear_active(self) -> None:
         """Clear the action basis while retaining immutable evidence entries."""
@@ -191,12 +203,12 @@ def make_registry_entry(
     )
 
 
-COORDINATE_ACTION_TYPES = frozenset({"tap_xy", "double_tap", "swipe", "drag"})
+COORDINATE_ACTION_TYPES = frozenset({"tap_xy", "double_tap", "right_click", "hover", "swipe", "drag"})
 INDEX_ACTION_TYPES = frozenset({"tap"})
 
 
 def action_uses_coordinates(action: Action) -> bool:
-    return action.type in COORDINATE_ACTION_TYPES or (
+    return action.type in COORDINATE_ACTION_TYPES or (action.type == "scroll" and action.x is not None) or (
         action.type in {"long_press", "skill_authorized_action"}
         and action.index is None
     )
@@ -214,10 +226,13 @@ def action_uses_index(action: Action) -> bool:
 def transform_action(action: Action, transform: ObservationTransform) -> Action:
     """Apply one basis-owned transform to all submitted coordinate pairs."""
     data = action.model_dump()
+    data.pop("detail_tile", None)
     if action.x is not None and action.y is not None:
         data["x"], data["y"] = transform.transform_point(action.x, action.y)
     if action.x2 is not None and action.y2 is not None:
         data["x2"], data["y2"] = transform.transform_point(action.x2, action.y2)
+    if action.waypoints:
+        data["waypoints"] = [transform.transform_point(x, y) for x, y in action.waypoints]
     return Action.model_validate(data)
 
 
@@ -258,14 +273,24 @@ def validate_action_bounds(
             return None, normalized, evidence
         data[field_name] = value
     evidence["normalized"] = normalized
+    if action.waypoints:
+        points = []
+        for x, y in action.waypoints:
+            if not (-epsilon <= x <= width - 1 + epsilon and -epsilon <= y <= height - 1 + epsilon):
+                evidence.update({"valid": False, "reason": "coordinate_out_of_bounds", "waypoint": [x, y]})
+                return None, normalized, evidence
+            point = (min(max(x, 0), width - 1), min(max(y, 0), height - 1))
+            normalized = normalized or point != (x, y)
+            points.append(point)
+        data["waypoints"] = points
+        evidence["normalized"] = normalized
     return Action.model_validate(data), normalized, evidence
 
 
 def validate_surface_containment(action: Action, entry: ObservationRegistryEntry | None) -> str:
     """Validate a declared confined drag after transformation to device coordinates.
 
-    A straight segment inside a rectangular surface is contained iff both endpoints
-    are contained. This does not infer a target from proximity or classify task intent.
+    A polyline stays inside a rectangle when all of its vertices stay inside.
     """
     if action.surface_index is None:
         return ""
@@ -277,7 +302,7 @@ def validate_surface_containment(action: Action, entry: ObservationRegistryEntry
     if len(matches) != 1 or len(matches[0].bounds) != 4:
         return "unknown_surface_index"
     x1, y1, x2, y2 = matches[0].bounds
-    for x, y in ((action.x, action.y), (action.x2, action.y2)):
+    for x, y in ((action.x, action.y), *(action.waypoints or ()), (action.x2, action.y2)):
         if x is None or y is None or not (x1 <= x < x2 and y1 <= y < y2):
             return "drag_outside_surface"
     return ""

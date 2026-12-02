@@ -42,6 +42,8 @@
 
 阶段目标与当前前台是两种身份。精确观测前台可以临时补充自身 core，以处理跨应用交接或系统界面，但不能改写目标应用或自动选中其 workflow；离开前台后撤出，相同目标与前台去重。
 
+桌面以已接受观测中的 `foreground_app_verified` 决定能否采用当前应用身份。原生窗口有已绑定应用，整桌面需确认前台进程。Cua 后台绑定用于动作定位，默认将前台身份标为未验证。只有桌面标签或身份未确认时跳过前台 App core。Planner 在阶段提交时使用已确认身份绑定 workflow 所属应用，Executor 按阶段与精确 ID 加载正文。已有阶段 workflow 跨应用时保留原归属，当前可确认的应用可临时补充 core。恢复阶段时再次检查 ID 与作用域。 [作用域实现](../agent/revisable/scope.py) · [Computer Use Runtime](computer-use-runtime.zh-CN.md)
+
 `interface_scope` 区分 `app / system / generic`。`system` 必须声明 `device_profiles`；设备 profile 同时过滤目录、正文和显式读取。未知设备仅使用无 profile 限制的内容，切换设备会清理原作用域。应用别名和 profile 由共享配置解析，不凭相同 UI 外观继承别的包名技能。
 
 App 版本条件保留在正文，目前不自动校验安装版本。跨版本适用性仍需实际证据，不能将同包名匹配等同于所有版本验证。

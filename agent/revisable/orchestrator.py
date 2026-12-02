@@ -346,8 +346,10 @@ class PlanOrchestrator(Orchestrator):
                             runtime.handoff = "finish"
                             runtime.next_role = "reviewer"
                         else:
+                            if decision.decision != "inconclusive":
+                                runtime.stop_reason = decision.decision
                             return self._fail(
-                                task_id, state, "planner_inconclusive:" + decision.reason
+                                task_id, state, f"planner_{decision.decision}:" + decision.reason
                             )
                     else:
                         runtime.feedback = decision.reason
@@ -357,9 +359,11 @@ class PlanOrchestrator(Orchestrator):
                         if decision.decision == "complete":
                             runtime.completion_reason = decision.reason
                             return self._succeed(task_id, state, decision.reason)
-                        if decision.decision == "inconclusive":
+                        if decision.decision in {"inconclusive", "not_completed", "infeasible"}:
+                            if decision.decision != "inconclusive":
+                                runtime.stop_reason = decision.decision
                             return self._fail(
-                                task_id, state, "review_inconclusive:" + decision.reason
+                                task_id, state, f"review_{decision.decision}:" + decision.reason
                             )
                         runtime.handoff = "replan" if decision.decision == "replan" else "review"
                         runtime.next_role = (

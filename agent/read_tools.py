@@ -39,6 +39,8 @@ from perception.image_utils import (
     visual_evidence_metadata,
 )
 from perception.observation import ObservationBuilder, ObservationPackage
+from driver.desktop_target import is_desktop_binding
+from driver.frame_stream import active_task_frame_stream
 from driver.observation_deadline import (
     CURRENT_DEADLINE_MS,
     TEMPORAL_BASELINE_MAX_AGE_MS,
@@ -646,15 +648,6 @@ def _baseline_eligible(
     return True, "eligible"
 
 
-def _adb_current_provider(
-    provider_state: dict[str, Any], fallback_edges: list[dict[str, str]] | None = None,
-) -> str:
-    del provider_state
-    if fallback_edges:
-        return "adb_fallback"
-    return "adb_selected"
-
-
 async def _fallback_temporal(
     driver: Any,
     builder: ObservationBuilder,
@@ -665,6 +658,9 @@ async def _fallback_temporal(
     packages: list[ObservationPackage] = []
     provider_state = _provider_state(driver, "temporal")
     generation = int(provider_state.get("generation") or 0)
+    # An explicitly scoped source takes all samples during this invocation.
+    if callable(getattr(driver, "stream_frame_identity", None)):
+        baseline = None
     eligible, _ = _baseline_eligible(
         baseline,
         driver=driver,
@@ -694,23 +690,28 @@ async def _fallback_temporal(
 
         package_generation = int(last_metadata.get("generation") or generation)
         if packages:
+            previous = packages[0]
+            previous_source = str((previous.capture_meta or {}).get("sequence_source") or "")
+            current_source = str(last_metadata.get("sequence_source") or "")
             first_generation = int(
-                getattr(packages[0], "_observation_generation", package_generation) or 0
+                getattr(previous, "_observation_generation", package_generation) or 0
             )
-            first_geometry = (
-                packages[0].frame_width,
-                packages[0].frame_height,
-                packages[0].rotation_degrees,
-            )
+            first_geometry = (previous.frame_width, previous.frame_height, previous.rotation_degrees)
             current_geometry = (
-                package.frame_width,
-                package.frame_height,
-                package.rotation_degrees,
+                package.frame_width, package.frame_height, package.rotation_degrees,
             )
+            scoped_frames = package.ui.platform != "android"
+            if scoped_frames and (previous_source or current_source):
+                source_changed = previous_source != current_source
+            else:
+                source_changed = bool(first_generation and package_generation and first_generation != package_generation)
             if (
-                (first_generation and package_generation
-                 and first_generation != package_generation)
+                source_changed
                 or first_geometry != current_geometry
+                or (scoped_frames and (
+                    previous.ui.app_id != package.ui.app_id or previous.crop_box != package.crop_box
+                    or package.captured_monotonic_ms <= packages[-1].captured_monotonic_ms
+                ))
             ):
                 packages = []
                 baseline_reused = False
@@ -749,19 +750,25 @@ async def _stream_temporal(
     driver: Any, builder: ObservationBuilder, request: TemporalObservationRequest,
     deadline: ObservationDeadline,
 ) -> TemporalObservationResult | None:
-    """Agent-side adapter for the driver-neutral scrcpy temporal contract."""
+    """Turn provider frames into visual history and capture one actionable ending."""
+    active_stream = active_task_frame_stream(driver)
     sampler = getattr(driver, "sample_stream_temporal", None)
     query = getattr(driver, "query_stream_temporal", None)
-    if not callable(sampler) and not callable(query):
+    if active_stream is None and not callable(sampler) and not callable(query):
         return None
     start = time.monotonic()
     end = start + request.duration_ms / 1000
-    if callable(sampler):
+    historical_count = request.frames - 1
+    if active_stream is not None:
+        result = await active_stream.sample(start, end, historical_count, deadline)
+    elif callable(sampler):
         result = await sampler(start, end, request.frames, deadline)
     else:
         result = query(start, end, request.frames)
     handles = getattr(result, "frames", ()) if result is not None else ()
-    if not handles:
+    if not handles or (active_stream is not None and (
+        len(handles) < historical_count or not result.source_identity
+    )):
         return None
     ending_budget_ms = max(1, int(deadline.remaining_ms))
     ending = await ActionObservationTransaction(
@@ -773,19 +780,34 @@ async def _stream_temporal(
         source="observe_screen_temporal_ending",
         attach_image=True,
     )
-    if not ending.accepted or not (ending.ui.app_id or "").strip():
+    if (
+        not ending.accepted
+        or not (ending.ui.app_id or "").strip()
+        or (active_stream is not None and ending.captured_monotonic_ms <= handles[-1].timestamp * 1000)
+    ):
         return None
     ending_capture = dict(ending.capture_meta or {})
     ending_generation = int(ending_capture.get("generation") or 0)
     handle_generation = int(getattr(handles[-1], "generation", 0) or 0)
-    if (
-        str(ending_capture.get("pixel_provider") or "") != "scrcpy"
-        or not ending_generation
-        or ending_generation != handle_generation
-    ):
+    ending_provider = str(ending_capture.get("pixel_provider") or "")
+    provider = str(getattr(result, "provider", "") or (ending_provider if active_stream else "scrcpy"))
+    if active_stream is not None:
+        if (
+            result.source_identity != ending_capture.get("sequence_source")
+            or result.source_identity != active_stream.source_identity
+            or handle_generation != active_stream.generation
+        ):
+            return None
+        width, height = ending.frame_width, ending.frame_height
+        if any(
+            abs(handle.geometry.stream_width * height - handle.geometry.stream_height * width) > max(width, height)
+            for handle in handles
+        ):
+            return None
+    elif not ending_generation or ending_generation != handle_generation or provider != ending_provider:
         return None
     packages: list[ObservationPackage] = []
-    for handle in list(handles)[:max(0, request.frames - 1)]:
+    for handle in handles[:historical_count]:
         decode_started = time.monotonic()
         decode_budget_s = deadline.remaining_seconds("decode")
         try:
@@ -804,7 +826,8 @@ async def _stream_temporal(
                 "_capture": {
                     "complete": False,
                     "tree_providers_exhausted": True,
-                    "pixel_provider": "scrcpy",
+                    **({"platform": ending.ui.platform} if active_stream is not None else {}),
+                    "pixel_provider": provider,
                     "pixel_monotonic_ms": float(handle.timestamp) * 1000.0,
                     "coherence_status": "temporal_evidence_only",
                     "coordinate_compatible": False,
@@ -844,7 +867,7 @@ async def _stream_temporal(
     )
     return TemporalObservationResult(
         status="ok" if complete else "partial", frames=packages, ending=ending,
-        provider="scrcpy", provider_status=getattr(result, "status", "partial"),
+        provider=provider, provider_status=getattr(result, "status", "partial"),
         provider_generation=handle_generation,
         provider_state=state,
         temporal_complete=complete,
@@ -862,12 +885,12 @@ def make_observe_screen_handler(
         extras = set(args) - ({"mode", "region"} if detail else {"mode", "frames", "duration_ms"})
         region = None
         if detail:
-            from agent.screen_detail import NativeCaptureDriver, validate_region
+            from agent.screen_detail import NativeCaptureDriver, supports_native_screen_detail, validate_region
             try:
                 region = validate_region(args.get("region"))
             except ValueError as exc:
                 return AgentToolResult(status=ToolStatus.INVALID_ARGUMENTS, summary=str(exc))
-            if not callable(getattr(driver, "capture_native_frame", None)):
+            if not supports_native_screen_detail(driver):
                 return AgentToolResult(status=ToolStatus.UNAVAILABLE, summary="Native detail capture is unavailable on this driver; use snapshot or device zoom.")
         if (mode not in {"snapshot", "sequence"} and not detail) or extras:
             return AgentToolResult(
@@ -890,11 +913,13 @@ def make_observe_screen_handler(
             baseline_reused = False
             try:
                 transaction = ActionObservationTransaction(
-                    NativeCaptureDriver(driver) if detail else driver, builder, current_deadline_ms=CURRENT_DEADLINE_MS,
+                    NativeCaptureDriver(driver) if detail else driver, builder,
+                    current_deadline_ms=CURRENT_DEADLINE_MS,
                 )
                 package = await transaction.observe_current(
                     deadline_ms=CURRENT_DEADLINE_MS,
-                    source="observe_screen_snapshot",
+                    source=(f"observe_screen_{mode}" if is_desktop_binding(getattr(driver, "serial", None))
+                            else "observe_screen_snapshot"),
                     attach_image=True,
                 )
                 capture_meta = dict(package.capture_meta or {})
@@ -963,14 +988,38 @@ def make_observe_screen_handler(
                     actionable=bool(package.accepted and package.actionable),
                 ))
             reading_attachments = []
-            if detail and package.accepted and package.clean_png:
+            scoped_detail = detail and package.ui.platform != "android"
+            if (
+                detail and package.accepted and package.clean_png
+                and (not scoped_detail or capture_meta.get("pixels_native_resolution") is not False)
+            ):
                 from agent.screen_detail import detail_attachments
-                reading_attachments = detail_attachments(package, region, artifacts)
+                registry = context.state.get("observation_registry")
+                can_target_detail = (
+                    scoped_detail and package.actionable
+                    and capture_meta.get("capabilities", {}).get("input", {}).get("detail_coordinates") is True
+                    and isinstance(registry, ObservationRegistry)
+                    and not package.crop_box and not package.rotation_degrees
+                    and _image_size(package.clean_png) == (package.frame_width, package.frame_height)
+                )
+                reading_attachments = detail_attachments(
+                    package, region, artifacts, registry=registry if can_target_detail else None,
+                )
                 refs.extend(a.artifact_ref for a in reading_attachments if a.artifact_ref)
+            detail_missing = scoped_detail and not reading_attachments
+            replacement = reading_attachments if detail else attachments
+            if detail and any(attachment.actionable_coordinate_reference for attachment in reading_attachments):
+                replacement = [*attachments, *reading_attachments]
+            if detail_missing:
+                replacement = attachments
             return AgentToolResult(
-                status=(ToolStatus.SUCCEEDED if package.accepted else ToolStatus.UNAVAILABLE),
+                status=(ToolStatus.SUCCEEDED if package.accepted and not detail_missing else ToolStatus.UNAVAILABLE),
                 summary=(
-                    "captured one fresh snapshot and aligned numbered targets"
+                    "captured one fresh global observation and native-resolution reading crops"
+                    if scoped_detail and reading_attachments
+                    else "fresh global observation is available; native-resolution detail is unavailable"
+                    if package.accepted and detail_missing
+                    else "captured one fresh snapshot and aligned numbered targets"
                     if package.accepted and package.index_actionable
                     else "captured one fresh snapshot tree and image; no numbered targets are present"
                     if package.accepted and package.mode == ObservationMode.TREE_PLUS_IMAGE
@@ -981,7 +1030,9 @@ def make_observe_screen_handler(
                 data={
                     "mode": "detail" if detail else "snapshot",
                     "status": (
-                        "complete"
+                        "native_detail_unavailable"
+                        if package.accepted and detail_missing
+                        else "complete"
                         if package.accepted and package.mode != ObservationMode.IMAGE_ONLY
                         else "image_only" if package.accepted
                         else "degraded_snapshot"
@@ -1007,7 +1058,7 @@ def make_observe_screen_handler(
                     "coordinate_reference": "end",
                 },
                 attachments=attachments + reading_attachments,
-                replacement_attachments=((reading_attachments if detail else attachments) if package.accepted else []),
+                replacement_attachments=replacement if package.accepted else [],
                 evidence=EvidenceRecord(
                     evidence_ref=evidence_ref, observation_id=package.observation_id,
                     artifact_refs=refs,
@@ -1018,7 +1069,10 @@ def make_observe_screen_handler(
                     if package.accepted and package.actionable else None
                 ),
                 provider_status=str(capture_meta.get("provider") or "snapshot_frame"),
-                error=None if package.accepted else package.acceptance_reason,
+                error=(
+                    package.acceptance_reason if not package.accepted
+                    else "native_detail_unavailable" if detail_missing else None
+                ),
             )
 
         deadline = ObservationDeadline(mode, TEMPORAL_DEADLINE_MS)
@@ -1102,7 +1156,8 @@ def make_observe_screen_handler(
         normalized_frames: list[ObservationPackage] = []
         seen_observation_ids: set[str] = set()
         observation_registry = context.state.get("observation_registry")
-        for package in temporal.frames:
+        last_frame_index = len(temporal.frames) - 1
+        for index, package in enumerate(temporal.frames):
             already_registered = (
                 isinstance(observation_registry, ObservationRegistry)
                 and observation_registry.get(package.observation_id) is not None
@@ -1124,6 +1179,8 @@ def make_observe_screen_handler(
                     },
                 )
             seen_observation_ids.add(package.observation_id)
+            if index < last_frame_index and package.ui.platform != "android":
+                package = replace(package, actionable=False, index_actionable=False)
             normalized_frames.append(package)
         temporal.frames = normalized_frames
         temporal.ending = normalized_frames[-1] if normalized_frames else None

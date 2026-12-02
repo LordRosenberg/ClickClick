@@ -99,6 +99,9 @@ export async function getScriptGeneration(id: string): Promise<ScriptGeneration 
 export function approveScriptGeneration(id: string): Promise<ScriptGeneration> {
     return sendJson(`/api/tasks/${encodeURIComponent(id)}/script-generation/approve`, "POST");
 }
+export function regenerateScriptDraft(id: string): Promise<ScriptGeneration> {
+    return sendJson(`/api/tasks/${encodeURIComponent(id)}/script-generation/regenerate`, "POST");
+}
 export interface ManualScriptReplay {
     script_hash: string;
     parameters: Record<string, { max_length?: number }>;
@@ -110,6 +113,7 @@ export function replayScriptDraft(id: string, body: {
 }
 export interface ScriptActivity {
     generation: ScriptGeneration | null;
+    can_regenerate?: boolean;
     manual_replay?: ManualScriptReplay;
     review?: { decision?: string | null; reason: string };
     steps: { id: string; before: unknown; action: unknown; after: unknown; source_step?: number;
@@ -225,8 +229,11 @@ export async function listDevices(): Promise<DeviceInfo[]> {
     return getJson<DeviceInfo[]>("/api/devices");
 }
 /** Display label: market_name || model || serial */
-export function deviceLabel(d: Pick<DeviceInfo, "serial" | "model" | "market_name">): string {
-    return d.market_name || d.model || d.serial;
+export function deviceLabel(d: Pick<DeviceInfo, "serial" | "model" | "market_name" | "desktop_id" | "backend" | "scope">): string {
+    const name = d.market_name || d.model || d.serial;
+    if (!d.desktop_id || !d.backend) return name;
+    const target = d.backend === "cua" ? "Cua" : d.scope === "display" ? "Desktop" : "Native";
+    return `${d.desktop_id} · ${target} · ${name}`;
 }
 /** Build an encoded artifact URL, scoped to a task whenever its id is known. */
 export function artifactUrl(ref: string, taskId?: string): string {

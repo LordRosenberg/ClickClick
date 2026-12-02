@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import math
+import time
 from typing import Any
 
 from fastapi import FastAPI
@@ -21,6 +22,8 @@ from driver.observation_deadline import (
     ObservationDeadline,
     ObservationStageError,
 )
+from driver.desktop_target import is_desktop_binding
+from driver.pool import parse_device_key
 from driver.scrcpy_stream import REGISTRY as OBSERVATION_STREAMS
 from shared.protocol import RPC_METHODS, UnsupportedPlatformError
 from shared.schemas import Action
@@ -54,6 +57,37 @@ def create_driver_app(
             settings = getattr(pool, "_settings", None) or get_settings()
             execution_journal = ExecutionJournal(settings.data_dir / "driver-execution")
         return execution_journal
+
+    def assert_unscoped_ios_session(physical_key: str) -> None:
+        guard = journal().conn.execute(
+            "SELECT closed FROM guards WHERE device_key=?", (physical_key,),
+        ).fetchone()
+        if guard is not None and not guard["closed"]:
+            raise ValueError("iOS task session requires its durable owner")
+
+    async def call_ios_session(method, params: dict[str, Any], physical_key: str, task_id: str):
+        if "owner" not in params:
+            return await method(task_id, assert_owner=lambda: assert_unscoped_ios_session(physical_key))
+
+        owner = params["owner"]
+        if not isinstance(owner, dict):
+            raise ValueError("invalid iOS session owner")
+        device_key = owner.get("device_key")
+        epoch = owner.get("epoch")
+        fence = owner.get("device_fence")
+        if (
+            params.get("serial") != physical_key
+            or not isinstance(device_key, str)
+            or parse_device_key(device_key)[1] != physical_key
+            or not task_id
+            or owner.get("task_id") != task_id
+            or type(epoch) is not int or epoch <= 0
+            or type(fence) is not int or fence <= 0
+        ):
+            raise ValueError("iOS session owner does not match the routed task and device")
+        envelope = {"device_key": physical_key, "task_id": task_id, "epoch": epoch, "device_fence": fence}
+        return await method(task_id, assert_owner=lambda: journal().check(envelope))
+
     async def _inventory() -> list[dict[str, Any]]:
         if pool is not None:
             return await pool.inventory()
@@ -90,6 +124,12 @@ def create_driver_app(
                 raise ValueError(
                     "params.serial is required when multiple devices are online"
                 )
+        if is_desktop_binding(serial):
+            settings = pool._settings
+            if not settings.desktop_export_enabled or not settings.desktop_device_id or (
+                params.get("desktop_id") != settings.desktop_device_id
+            ):
+                raise ValueError("Desktop target does not match this enrolled driver host")
         return pool.get(serial)
 
     @app.get("/health")
@@ -128,9 +168,27 @@ def create_driver_app(
                 return {"id": body.id, "result": result}
 
             drv = await _resolve(body.params)
+            routed_serial = getattr(drv, "serial", None)
+            ios_binding = isinstance(routed_serial, str) and routed_serial.startswith("ios:")
             physical_key = str(body.params.get("serial") or getattr(drv, "serial", "default"))
+            if ios_binding:
+                if body.params.get("serial") not in (None, "", routed_serial):
+                    raise ValueError("RPC serial does not match the routed iPhone")
+                physical_key = routed_serial
+            if pool is not None and is_desktop_binding(routed_serial):
+                if body.method in {"fence_device", "close_execution", "get_operation", "act_durable"}:
+                    raise ValueError("Remote desktop durable recovery is unavailable")
+                if body.method in {
+                    "get_ui_state", "screenshot", "get_frame", "capture_deadline_frame", "act",
+                    "current_activity", "current_foreground_identity", "end_task_session",
+                } and not drv.owns_task_session(str(body.params.get("task_id") or "")):
+                    raise ValueError("Desktop RPC requires the current task session")
             if body.method == "recovery_capabilities":
                 result = {"protocol_version":1,"deduplication":True,"fencing":True,"result_query":True}
+                if ios_binding:
+                    result["ios_session_fencing"] = True
+                if pool is not None and is_desktop_binding(routed_serial):
+                    result.update(deduplication=False, fencing=False, result_query=False)
             elif body.method == "fence_device":
                 result = await journal().fence(physical_key,int(body.params["device_fence"]),
                     body.params["task_id"],int(body.params["epoch"]),timeout=min(5,float(body.params.get("timeout",5))))
@@ -169,11 +227,17 @@ def create_driver_app(
                     str(body.params.get("mode") or "current"),
                     server_budget_ms,
                 )
-                capture = getattr(drv, "capture_deadline_frame", None)
+                native_detail = body.params.get("native_detail") is True
+                capture = getattr(
+                    drv, "capture_native_frame" if native_detail else "capture_deadline_frame", None,
+                )
                 try:
                     async def run_capture():
+                        if native_detail and not callable(capture):
+                            raise ObservationStageError("remote_capture", "native_detail_unavailable")
                         if callable(capture):
-                            return await capture(deadline)
+                            tree, shot, metadata = await capture(deadline)
+                            return tree, shot, {**metadata, "native_detail": True} if native_detail else metadata
                         tree, shot = await drv.get_frame()
                         return tree, shot, {
                             "provider": "remote_get_frame",
@@ -181,10 +245,18 @@ def create_driver_app(
                             "fallback_edges": [],
                         }
 
+                    started_ms = time.monotonic() * 1000 if is_desktop_binding(routed_serial) else None
                     tree, shot, metadata = await asyncio.wait_for(
                         run_capture(),
                         timeout=max(0.001, deadline.remaining_ms / 1000.0),
                     )
+                    if started_ms is not None:
+                        pixel_ms = metadata.get("pixel_monotonic_ms")
+                        metadata = {
+                            **metadata,
+                            "host_capture_in_request": type(pixel_ms) in (int, float)
+                            and started_ms <= pixel_ms <= time.monotonic() * 1000,
+                        }
                     result = {
                         "tree": tree,
                         "png_base64": base64.b64encode(shot).decode("ascii"),
@@ -222,16 +294,19 @@ def create_driver_app(
             elif body.method == "wake_and_unlock":
                 await drv.wake_and_unlock()
                 result = {"ok": True}
-            elif body.method == "begin_task_session":
-                fn = getattr(drv, "begin_task_session", None)
-                result = await fn(str(body.params.get("task_id") or "")) if callable(fn) else {
-                    "status": "disabled", "reason": "driver_does_not_require_session",
-                }
-            elif body.method == "end_task_session":
-                fn = getattr(drv, "end_task_session", None)
-                result = await fn(str(body.params.get("task_id") or "")) if callable(fn) else {
-                    "status": "not_active",
-                }
+            elif body.method in {"begin_task_session", "end_task_session"}:
+                fn = getattr(drv, body.method, None)
+                task_id = str(body.params.get("task_id") or "")
+                if not ios_binding and "owner" in body.params:
+                    raise ValueError("a fenced iOS session requires a routed iPhone")
+                if ios_binding and callable(fn):
+                    result = await call_ios_session(fn, body.params, physical_key, task_id)
+                elif callable(fn):
+                    result = await fn(task_id)
+                elif body.method == "begin_task_session":
+                    result = {"status": "disabled", "reason": "driver_does_not_require_session"}
+                else:
+                    result = {"status": "not_active"}
             elif body.method == "current_activity":
                 result = {"activity": await drv.current_activity()}
             elif body.method == "current_foreground_identity":
@@ -304,6 +379,9 @@ def create_driver_app(
     async def _shutdown_observation_resources() -> None:
         from driver.accessibility import CHANNEL_REGISTRY
 
+        stop_inventory = getattr(pool, "stop_inventory", None)
+        if callable(stop_inventory):
+            await stop_inventory()
         await CHANNEL_REGISTRY.shutdown()
         await OBSERVATION_STREAMS.shutdown()
 

@@ -9,7 +9,7 @@ import pytest
 
 from agent.prompts import render_executor_system, render_planner_system
 from agent.revisable.session import ExecutionSession
-from agent.session import AgentSession, tools_for_role
+from agent.session import AgentSession, ExecutorActionCapabilities, executor_action_variants_schema, tools_for_role
 from agent.skills.library import SkillLibrary, parse_skill_markdown, serialize_skill_markdown
 from agent.skills.scope import scan_instruction_for_skill_apps
 from agent.tool_registry import AgentRole, ToolExecutionContext, ToolStatus
@@ -264,9 +264,15 @@ def test_role_prompts_preserve_values_and_do_not_claim_missing_app_skills():
     assert "authorized action" not in planner.lower()
     assert "tap_capture_key" not in executor
     assert "broccoli.inspect_recipe_and_return" not in executor
-    assert "chords such as CTRL+A are unsupported" in json.dumps(
-        tools_for_role("executor"), ensure_ascii=False,
-    )
+    legacy_variants = executor_action_variants_schema()["anyOf"]
+    legacy_key = next(schema for schema in legacy_variants if schema["properties"]["type"]["enum"] == ["key"])
+    assert "modifiers" not in legacy_key["properties"]
+
+    desktop = ExecutorActionCapabilities.from_metadata({
+        "actions": ["key"], "keys": ["a"], "input": {"key_chords": ["ctrl+a"]},
+    })
+    desktop_key = executor_action_variants_schema(desktop)["anyOf"][0]
+    assert "ctrl+a" in desktop_key["properties"]["modifiers"]["description"]
 
 
 def test_markor_core_forbids_temporary_text_without_forcing_an_empty_note():
@@ -475,6 +481,18 @@ def test_authorized_action_registry_is_stage_stable_and_execution_foreground_sco
     assert "verified foreground App" in wire
     assert "tap_capture_key" not in wire and '"key"' not in wire
     assert session._build_registry({}).catalog_hash(AgentRole.EXECUTOR) == catalog_before  # noqa: SLF001
+
+    for kinds in (["tap_xy", "key"], ["tap_xy", "key", "skill_authorized_action"]):
+        session.action_capabilities = ExecutorActionCapabilities.from_metadata({
+            "actions": kinds, "keys": ["back"],
+        })
+        assert not session.available_authorized_actions()
+        assert session.authorized_action("demo.inspect_and_return", "com.demo") is None
+
+    session.action_capabilities = ExecutorActionCapabilities.from_metadata({
+        "actions": ["tap_xy", "back", "skill_authorized_action"], "keys": [],
+    })
+    assert session.authorized_action("demo.inspect_and_return", "com.demo") is not None
 
 
 def test_second_app_action_appears_only_after_its_workflow_handoff(tmp_path: Path):

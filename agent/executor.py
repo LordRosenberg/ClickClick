@@ -12,7 +12,7 @@ from typing import Any
 
 from agent.action_observation import ActionObservationTransaction, suppressed_action_result
 from agent.observation_space import COORDINATE_ROUNDING_EPSILON, ObservationRegistry, action_uses_coordinates, action_uses_index, make_registry_entry, transform_action, validate_action_bounds
-from agent.session import AgentSession
+from agent.session import ACTION_REQUIRED_PARAMS, AgentSession, ExecutorActionCapabilities
 from agent.read_tools import make_inspect_image_regions_handler, make_observe_screen_handler, make_search_installed_apps_handler
 from agent.tool_registry import AgentToolResult, ToolExecutionContext, ToolStatus, redact_exact_values, redact_value
 from driver.observation_deadline import ObservationStageError
@@ -31,28 +31,6 @@ from shared.schemas import Action, ActionPipeline, ActionPipelineStage, ActionRe
 # Required-params contract (shared with driver-side enforcement)
 # ---------------------------------------------------------------------------
 
-# Per-type REQUIRED params. `duration_ms` is intentionally absent everywhere
-# (driver applies defaults). `long_press` is listed as () and handled by a
-# dedicated branch (index OR x/y).
-_REQUIRED_PARAMS: dict[str, tuple[str, ...]] = {
-    "tap": ("index",),
-    "tap_xy": ("x", "y"),
-    "double_tap": ("x", "y"),
-    "skill_authorized_action": ("skill_action_id",),
-    "type": ("text",),
-    "replace_text": ("text",),
-    "swipe": ("x", "y", "x2", "y2"),
-    "long_press": (),
-    "scroll": ("direction",),
-    "drag": ("x", "y", "x2", "y2"),
-    "key": ("key",),
-    "launch": ("app",),
-    "back": (),
-    "home": (),
-    "sleep": (),
-}
-
-
 def _submitted_action_snapshot(
     action: Action,
     *,
@@ -67,11 +45,15 @@ def _submitted_action_snapshot(
         y=action.y,
         x2=action.x2,
         y2=action.y2,
+        waypoints=action.waypoints,
+        detail_tile=action.detail_tile,
         text=(None if redact_text else action.text),
         text_redacted=bool(redact_text and action.text is not None),
         key=action.key,
+        modifiers=action.modifiers,
         app=action.app,
         direction=action.direction,
+        scroll_steps=action.scroll_steps,
         duration_ms=action.duration_ms,
         hold_before_move=action.hold_before_move,
         skill_action_id=action.skill_action_id,
@@ -126,7 +108,7 @@ def _required_params_satisfied(action: Action) -> bool:
         has_index = action.index is not None
         has_coordinates = action.x is not None and action.y is not None
         return bool(action.skill_action_id) and has_index != has_coordinates
-    required = _REQUIRED_PARAMS.get(t)
+    required = ACTION_REQUIRED_PARAMS.get(t)
     if not required:
         return True
     for field in required:
@@ -151,7 +133,7 @@ def _missing_required_params(action: Action) -> list[str]:
         if has_index == has_coordinates or ((action.x is None) != (action.y is None)):
             missing.append("exactly one target: index or (x,y)")
         return missing
-    required = _REQUIRED_PARAMS.get(t, ())
+    required = ACTION_REQUIRED_PARAMS.get(t, ())
     return [f for f in required if getattr(action, f, None) is None]
 
 
@@ -661,6 +643,10 @@ class Executor:
         Orchestrator. Active-subgoal history is projected from the canonical
         task-memory event stream in ``state``.
         """
+        self._session.action_capabilities = ExecutorActionCapabilities.from_metadata(
+            getattr(self.driver, "capabilities", None),
+            (package.capture_meta or {}).get("capabilities"),
+        )
         await self._session.bind_device_skills(self.driver)
         ui = package.ui
         mode = package.mode
@@ -678,7 +664,9 @@ class Executor:
             getattr(state, "active_workflow_ids", self._workflow_ids) or []
         )
         self._session.set_target_app(target_app, workflow_ids)
-        self._session.set_foreground_app(package.ui.app_id)
+        from agent.revisable.scope import foreground_skill_app
+
+        self._session.set_foreground_app(foreground_skill_app(self.driver, package))
         # Every new Executor device decision receives one current SoM image
         # when pixels exist. Derive it from the clean pixels that share this
         # package's tree/coordinate identity; gap reasons are capture-quality
@@ -807,7 +795,7 @@ class Executor:
             current_package: ObservationPackage,
         ) -> tuple[list[dict[str, Any]], list[str]]:
             self._session.set_target_app(target_app, workflow_ids)
-            self._session.set_foreground_app(current_package.ui.app_id)
+            self._session.set_foreground_app(foreground_skill_app(self.driver, current_package))
             _system, _goal, _history, current = build_executor_prompt(
                 subgoal,
                 current_package,
@@ -991,6 +979,16 @@ class Executor:
                     rejection_reason = "stale_observation_basis"
                 elif action_uses_index(action) and not basis_entry.index_actionable:
                     rejection_reason = "index_unavailable_for_observation"
+                elif action.detail_tile:
+                    tile = registry.detail_basis(action.detail_tile, basis_entry.observation_id)
+                    if tile is None:
+                        rejection_reason = "unknown_or_stale_detail_tile"
+                    else:
+                        basis_entry = basis_entry.model_copy(update={
+                            "coordinate_space_id": tile.coordinate_space_id,
+                            "model_image_size": tile.model_image_size,
+                            "transform": tile.transform,
+                        })
             if basis_entry is not None:
                 if (
                     step.submitted_action_snapshot is not None

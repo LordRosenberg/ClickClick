@@ -62,7 +62,7 @@ class UpdateRecoveryBody(BaseModel):
     confirmed: bool = False
 
 
-def mount_setup_api(app, *, settings, submission_lock):
+def mount_setup_api(app, *, settings, submission_lock, scan_ios=None):
     router = APIRouter(prefix="/api/setup")
     host = ("127.0.0.1" if settings.api_host in {"0.0.0.0", "::"} else
             "[::1]" if settings.api_host == "::1" else settings.api_host)
@@ -280,7 +280,7 @@ def mount_setup_api(app, *, settings, submission_lock):
     @router.get("/devices")
     async def device_inventory():
         try:
-            return await devices.inventory()
+            return await devices.inventory(scan_ios=scan_ios) if scan_ios else await devices.inventory()
         except (OSError, RuntimeError) as exc:
             raise HTTPException(503, "无法读取 ADB 设备，请检查安装的设备工具。") from exc
 
@@ -296,7 +296,7 @@ def mount_setup_api(app, *, settings, submission_lock):
     @router.post("/connect")
     async def connect(body: ConnectBody):
         try:
-            return await devices.connect(body.endpoint)
+            return await devices.connect(body.endpoint, scan_ios=scan_ios)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         except (OSError, RuntimeError) as exc:

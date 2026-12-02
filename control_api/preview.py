@@ -11,6 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from starlette.responses import JSONResponse, Response
 
+from driver.frame_stream import active_task_frame_stream
 from driver.pool import FIXTURE_DRIVER_ID, LOCAL_DRIVER_ID, parse_device_key
 from shared.schemas import TaskStatus
 
@@ -20,6 +21,20 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 WAITING = {"no_published_frame", "post_action_frame_pending"}
 
 
+def _binding_unsupported_reason(pool, key: str | None) -> str:
+    if pool.mode == "remote":
+        return "unsupported_remote"
+    if pool.mode == "fixture":
+        return "unsupported_fixture"
+    if not key:
+        return "unsupported_device"
+    owner, _ = parse_device_key(key)
+    if owner != LOCAL_DRIVER_ID:
+        return "unsupported_fixture" if owner == FIXTURE_DRIVER_ID else "unsupported_remote"
+    support = getattr(pool, "supports_task_preview", None)
+    return "" if callable(support) and support(key) else "unsupported_platform"
+
+
 def preview_projection(task, *, settings, pool, enabled: bool, base_url: str) -> dict:
     """Static support only. Do not inspect provider, inventory or current pixels."""
     reason = ""
@@ -27,18 +42,8 @@ def preview_projection(task, *, settings, pool, enabled: bool, base_url: str) ->
         reason = "preview_unavailable"
     elif settings.api_host not in LOOPBACK:
         reason = "unsupported_origin"
-    elif pool.mode == "remote":
-        reason = "unsupported_remote"
-    elif pool.mode == "fixture":
-        reason = "unsupported_fixture"
-    elif pool.mode != "android":
-        reason = "unsupported_platform"
-    elif not task.device_serial:
-        reason = "unsupported_device"
     else:
-        owner, _ = parse_device_key(task.device_serial or "")
-        if owner != LOCAL_DRIVER_ID:
-            reason = "unsupported_fixture" if owner == FIXTURE_DRIVER_ID else "unsupported_remote"
+        reason = _binding_unsupported_reason(pool, task.device_serial)
     return {
         "preview_url": None if reason else f"{base_url}/tasks/{quote(task.id, safe='')}/preview",
         "preview_support": {"status": (
@@ -223,20 +228,9 @@ class TaskPreview:
         state = {"task_id": task_id, "device_key": device_key,
                  "task_status": task["status"], "preview_state": "unavailable",
                  "reason": "task_not_running", "frame": None}
-        mode = self.pool.mode
-        reason = (
-            "unsupported_remote" if mode == "remote" else
-            "unsupported_fixture" if mode == "fixture" else
-            "unsupported_platform" if mode != "android" else ""
-        )
+        reason = _binding_unsupported_reason(self.pool, device_key)
         if reason:
-            return {**state, "reason": reason}, None
-        if not device_key:
-            return {**state, "reason": "owner_unavailable"}, None
-        owner, serial = parse_device_key(device_key or "")
-        if owner != LOCAL_DRIVER_ID:
-            return {**state, "reason": "unsupported_fixture" if owner == FIXTURE_DRIVER_ID
-                    else "unsupported_remote"}, None
+            return {**state, "reason": "owner_unavailable" if reason == "unsupported_device" else reason}, None
         if task["status"] != TaskStatus.RUNNING.value:
             return state, None
         worker = self.app.state.running_tasks.get(task_id)
@@ -245,7 +239,15 @@ class TaskPreview:
         driver = self.pool.peek(device_key)
         if driver is None:
             return {**state, "reason": "owner_unavailable"}, None
-        shot = driver.peek_task_preview(task_id, device_serial=serial)
+        scoped = active_task_frame_stream(driver)
+        if scoped is not None:
+            shot = scoped.peek_preview(task_id)
+        else:
+            peek = getattr(driver, "peek_task_preview", None)
+            if not callable(peek):
+                return {**state, "reason": "no_published_frame", "preview_state": "waiting"}, None
+            _, serial = parse_device_key(device_key)
+            shot = peek(task_id, device_serial=serial)
         frame = shot["frame"]
         if frame is None:
             reason = shot["reason"]

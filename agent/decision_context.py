@@ -70,6 +70,8 @@ def _observation_capabilities(package: ObservationPackage) -> dict[str, Any]:
             evidence_tier = "unavailable"
     return {
         "evidence_tier": evidence_tier,
+        **({"device": package.capture_meta["capabilities"]}
+           if isinstance(package.capture_meta.get("capabilities"), dict) else {}),
         "index_actions_available": bool(
             package.actionable
             and package.index_actionable
@@ -96,7 +98,7 @@ def _decision_observation_capabilities(package: ObservationPackage) -> dict[str,
     capabilities = _observation_capabilities(package)
     return {
         key: capabilities[key]
-        for key in ("evidence_tier", "gap_reason")
+        for key in ("evidence_tier", "gap_reason", "device")
         if key in capabilities
     }
 

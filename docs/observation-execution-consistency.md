@@ -4,13 +4,15 @@
 
 This guide connects current observation acquisition, model input, action grounding, target checks and execution feedback in one place.
 
+All backends use the shared observation package, SoM and coordinate registry, action-observation transaction and receipt handling. The driver supplies target identity, pixels, any available tree and capabilities. iOS maps window points to image pixels. Native desktop checks the window or display session, and Cua checks the bound background window. Validated pixels can be used when the tree is absent. Uncertain identity or geometry permits diagnostic evidence only. See the [Computer Use Runtime design](computer-use-runtime.md) for scopes and capabilities.
+
 ## Design diagrams
 
 <!-- design-diagram:observation-package -->
 
 ![Observation and execution: pair, bind and reuse](assets/design-observation-package.svg)
 
-Capture, grounding and execution checks address different problems. Action-specific checks return receipts and accepted post-observations to the next round.
+The diagram uses Android to illustrate capture and native input. The observation registry, action grounding and post-observation flow are shared. Eligible native desktop detail tiles can also supply action coordinates, as described below.
 
 [Mermaid source](diagrams/design-observation-package.mmd)
 
@@ -27,7 +29,8 @@ Capture, grounding and execution checks address different problems. Action-speci
 | Text goes into the wrong field | Field-attribute matching, ancestor paths, unique focus and input readback | Check the write target and report focus, clear, input and readback results |
 | Dispatch success is mistaken for business completion | Separate dispatch, interaction acknowledgment, effect and post-observation; reuse accepted post-observations | Preserve execution evidence for the model and Console, supporting continuation, observation or replanning |
 
-## Ordering of an interaction
+<a id="ordering-of-an-interaction"></a>
+## Example interaction on Android
 
 ![Main sequence from observation and model decision to action and post-observation reuse](assets/observation-execution-main.svg)
 
@@ -51,7 +54,8 @@ Ordinary pre-dispatch work records the existing video-frame position. It does no
 
 Registered observation identity, elements and transforms remain immutable. A new actionable observation switches the active ID; reading a historical image does not switch it.
 
-## Paired capture and observation updates
+<a id="paired-capture-and-observation-updates"></a>
+## Android paired capture and observation updates
 
 ### Organize pixels and tree within one capture
 
@@ -81,13 +85,14 @@ Explicit pixel acquisition currently follows this sequence:
 
 Before dispatch, Driver also records the frame position and commits that action boundary only after successful dispatch. Subsequent frame selection checks the same generation and a greater frame ID. Recording this boundary does not take a pre-action screenshot.
 
-### snapshot, sequence and detail
+<a id="snapshot-sequence-and-detail"></a>
+## Shared read modes
 
 | Mode | Method and purpose | Subsequent action basis |
 | --- | --- | --- |
 | `snapshot` | A current global screen and available UI structure | The active global observation |
 | `sequence` | Bounded temporal samples showing loading, animation or other changes | The latest accepted global observation; earlier frames remain history |
-| `detail` | Native pixels, a locator overview and selected crop or overlapping tiles for small text and detail | The paired global observation; reading tiles are not direct action coordinates |
+| `detail` | Native pixels, a locator overview and selected crop or overlapping tiles where supported | Reading tiles use the paired global observation. Supported desktop tiles can reference a registered transform via `detail_tile`. |
 
 Detail regions use full-screen normalized coordinates. Without a region, four tiles overlap by 12% on each axis; crops have at most a 1,600-pixel longest side and never upscale source pixels. This addresses transport downsampling; intrinsically small app rendering still needs app-side zoom. Extra images increase context cost, so prefer the necessary region. Usage and double taps: [supplementary guide (Chinese)](screen-detail.md).
 
@@ -99,7 +104,8 @@ For coordinate actions, validate the point in the model image, apply the registe
 
 This establishes which observation and coordinate space an action uses. Applicable native-node and focus checks then address execution objects changing while the model reasons.
 
-## Native node binding and attribute checks
+<a id="native-node-binding-and-attribute-checks"></a>
+## Android native node binding and attribute checks
 
 ![Native-node binding, attribute checks and single-click sequence](assets/observation-execution-node-click.svg)
 
@@ -128,7 +134,8 @@ A moved control can therefore still receive the click when its original node rem
 
 This applies to standalone `tap(index)` with a compatible Collector and in-process Android Driver. Coordinate taps, long presses, drags, compound actions and targeted-input helper taps retain their coordinate paths. When no handle or compatible transport exists, coordinate resolution is selected initially; a failed native click does not authorize coordinate fallback. Changed business meaning behind identical exposed attributes still requires model judgment from observations.
 
-## Targeted text replacement and focus consistency
+<a id="targeted-text-replacement-and-focus-consistency"></a>
+## Android targeted text replacement and focus consistency
 
 Targeted input checks field identity separately from the native-click text fingerprint, because writing changes the editable value.
 

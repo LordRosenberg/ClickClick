@@ -120,6 +120,74 @@ async def test_initial_condition_waits_for_a_late_semantic_tree_without_input():
     assert len(transaction.actions) == 1
 
 
+@pytest.mark.parametrize(
+    "allow,guarded,ready,expected_reason,actions",
+    [
+        (False, False, True, "initial_condition_unsatisfied", []),
+        (True, True, True, "initial_condition_unsatisfied", []),
+        (True, False, False, "postcondition_timeout", ["launch"]),
+        (True, False, True, "final_condition_met", ["launch", "tap_xy"]),
+    ],
+)
+async def test_only_manual_app_launch_can_use_a_different_starting_app(allow, guarded, ready, expected_reason, actions):
+    raw = document()
+    start_app = {"type": "app_is", "app_id": "com.example.previous"}
+    raw["initial"] = [start_app, READY] if guarded else [start_app]
+    raw["steps"].insert(0, {
+        "id": "launch", "action": {"type": "launch"}, "before": raw["initial"],
+        "after": [APP_IS, READY], "timeout_seconds": 0.04,
+    })
+
+    def perform(transaction):
+        current = transaction.actions[-1]
+        if current.type == "launch":
+            assert current.app == APP
+            transaction.app = APP
+            transaction.elements = (READY_LABEL, PLAY) if ready else ()
+        else:
+            transaction.elements = (DONE_LABEL,)
+
+    transaction = FakeTransaction((), app="com.android.launcher3", perform=perform)
+    result = await run(raw, transaction, allow_launch_from_current_app=allow)
+    assert result.reason == expected_reason
+    assert [action.type for action in transaction.actions] == actions
+
+
+@pytest.mark.parametrize(("platform", "accepted", "ready", "actions", "reason"), [
+    ("android", True, True, ["launch", "tap_xy"], "final_condition_met"),
+    ("android", True, False, ["launch"], "postcondition_timeout"),
+    ("android", False, True, [], "initial_condition_unsatisfied"),
+    ("ios", True, True, [], "initial_condition_unsatisfied"),
+])
+async def test_opening_launch_without_screen_dependency_keeps_runtime_guards(platform, accepted, ready, actions, reason):
+    raw = document()
+    raw["initial"] = []
+    raw["steps"].insert(0, {
+        "id": "launch", "action": {"type": "launch"}, "before": [],
+        "after": [APP_IS, READY], "timeout_seconds": 0.04,
+    })
+
+    class OpeningTransaction(FakeTransaction):
+        async def observe_current(self, *, deadline_ms, source):
+            if self.actions:
+                return await super().observe_current(deadline_ms=deadline_ms, source=source)
+            return replace(snapshot(app="com.example.previous", accepted=accepted),
+                           ui=CanonicalUI(platform=platform, app_id="com.example.previous"))
+
+    def perform(transaction):
+        current = transaction.actions[-1]
+        if current.type == "launch":
+            assert current.app == APP
+            transaction.app = APP
+            transaction.elements = (READY_LABEL, PLAY) if ready else (PLAY,)
+        else:
+            transaction.elements = (DONE_LABEL,)
+
+    result = await run(raw, transaction := OpeningTransaction(perform=perform))
+    assert result.reason == reason
+    assert [action.type for action in transaction.actions] == actions
+
+
 def test_schema_rejects_coordinates_unbound_inputs_and_duplicate_steps():
     raw = document()
     expected = script_fingerprint(GuiScript.model_validate(raw))
@@ -135,6 +203,14 @@ def test_schema_rejects_coordinates_unbound_inputs_and_duplicate_steps():
         GuiScript.model_validate(raw).bind_parameters({"name": "too long"})
     raw["steps"].append(raw["steps"][0])
     with pytest.raises(ValidationError, match="unique"):
+        GuiScript.model_validate(raw)
+    raw = document()
+    raw["initial"] = []
+    with pytest.raises(ValidationError, match="opening launch"):
+        GuiScript.model_validate(raw)
+    raw = document()
+    raw["steps"][0]["before"] = []
+    with pytest.raises(ValidationError, match="only a launch"):
         GuiScript.model_validate(raw)
 
 

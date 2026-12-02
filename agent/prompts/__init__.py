@@ -57,16 +57,20 @@ def _render(template: str, vars_: dict[str, Any]) -> str:
     return _VAR_RE.sub(repl, template)
 
 
-def render_role_system(role: str, *, hitl_enabled: bool = False, hitl_mode: str = "managed") -> str:
+def render_role_system(
+    role: str, *, hitl_enabled: bool = False, hitl_mode: str = "managed", desktop_actions: bool = False,
+) -> str:
     if role not in {"planner", "reviewer", "executor"}:
         raise ValueError("unknown role")
     from agent.interaction_policy import interaction_profile
+    from agent.prompts.device_actions import DEVICE_ACTION_SECTIONS
     profile = interaction_profile(enabled=hitl_enabled, mode=hitl_mode)
     mode = "enabled" if profile.enabled else "disabled"
     block = _read(f"revisable_{role}_{mode}.md").rstrip("\n")
     if profile.enabled and role != "reviewer":
         block = _render(block, {"tool_form": profile.tool_form})
-    role_text = _render(_read(f"revisable_{role}.md"), {"decision_policy": block})
+    action_sections = DEVICE_ACTION_SECTIONS[desktop_actions].get(role, {})
+    role_text = _render(_read(f"revisable_{role}.md"), {"decision_policy": block, **action_sections})
     result = role_text + "\n\n" + _render(_read("revisable_common.md"), {})
     if hitl_enabled:
         result += ("\n\nUser adjustments: original_instruction is the initial user request, not an immutable goal. "

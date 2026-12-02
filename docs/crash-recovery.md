@@ -6,6 +6,8 @@ The design combines **continuous persistence during normal execution, interrupti
 
 New tasks freeze `safe_auto / manual / disabled` at creation. Recovery retains task identity, history, budgets and absolute deadline; the coordinator never replays saved actions. Without a reliable receipt, it closes the original step as unknown, isolates old input, acquires current observations and returns control to the saved role. A model-chosen repeat is a new decision with a new operation ID and separate accounting.
 
+Recovery eligibility depends on the backend's input fencing and reconciliation capabilities. Native desktop also requires workspace recovery support. Exported desktop RPC and Cua windows currently lack durable task takeover. See [Computer Use Runtime and platform boundaries](computer-use-runtime.md).
+
 ## Design diagrams
 
 <!-- design-diagram:recovery-mechanisms -->
@@ -345,10 +347,8 @@ Bodies are written to same-directory temporary files, fsynced, verified and atom
 
 MobileWorld single-task runs default to manual; `--recovery-policy safe_auto` explicitly enables experiments. Recovery runs, traces and scores remain separate without reviving terminal episodes or replacing published results.
 
-## Upgrade, rollback and acceptance limits
+## Upgrade and rollback
 
 Existing databases receive a WAL-consistent backup before upgrade; incremental migration is reentrant. A writer guard rejects older binaries against the new schema. Stop new admissions and drain ordinary work before upgrading; retain isolation/logs for interrupted tasks. Restoring an old database cannot undo external effects. Program rollback must preserve the new database, journals and artifacts and use compatible reads or a separate data root.
 
 Safe-auto prerequisites are writable persistent storage with one backend owner, protocol-1 Driver deduplication/fence/drain/query support, interpretable state and required bodies, original device, permissions and valid budgets. Checks are structural rather than page keywords, success thresholds or model-specific approval.
-
-Acceptance covered normal/hard-interruption MobileWorld controls, unknown handoff to the original role and supervised input-process-group hard-exit/cleanup in a Linux container. Detailed run logs and fault-injection harnesses remain in the development repository. Physical phone disconnect/reboot and macOS process behavior remain unvalidated.

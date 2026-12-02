@@ -6,11 +6,24 @@
 
 From task details, **Skills self-learning** can carry one reviewed Android App change through case preparation, paired regression and publication. An opted-in App-build audit also uses the Learner to maintain existing guidance. Ordinary completion can record local clues without inference or device actions. The build audit is off by default, and device testing requires explicit authorization.
 
+## Learning entry points and platform scope
+
+| Entry point | Execution environment | Result |
+| --- | --- | --- |
+| Post-task clue collection | Existing task records with zero model calls or device actions | Local diagnostic clues |
+| Workflow build audit | Opt-in audit of Android build changes and recorded action evidence | Candidates awaiting human approval |
+| Learn on the original task device | A finished task, a separate budget and an execution lease before exploration on the source target | Evidence-backed proposals, eligible for the local review queue |
+| Regress on a dedicated emulator | Read-only source analysis, then exclusive Android fixture access for setup verification and paired execution | Tested candidate, run report and release or approval record |
+
+The shared Harness delivers Skills to ordinary iOS and desktop tasks using stage, device and verified app identity. Automated build maintenance, setup recording and repeatable paired regression currently cover Android. Paired verification on iOS or desktop also needs platform-specific App/build identity, initial-state preparation and reset, independent outcome checks and proof of the exact candidate delivered. See [Skill delivery](skill-delivery.md) and the [Computer Use Runtime design](computer-use-runtime.md).
+
 <a id="console-loop"></a>
 
 ## From task details to publication
 
-Open a finished task, accept the model budget and authorize operations on the test device, then click **Skills self-learning**. Configure `CLICKCLICK_SKILL_LOOP_FIXTURE_JSON` with the dedicated Android emulator's `serial`, `avd`, `snapshot` and dedicated local `adb_port`. An optional `model` selects the evaluation model. Install the test App in that fixture. The job checks the emulator identity and snapshot and rejects devices visible to the ordinary task pool. The original task stays read-only.
+Open a finished task. **Learn on the original device** is selected by default. After you approve the model budget and device operations, the Learner may investigate on the original device. Eligible candidates await local approval.
+
+Select **Run regression on a dedicated emulator** to test the original and proposed skills from the same snapshot. Configure `CLICKCLICK_SKILL_LOOP_FIXTURE_JSON` with the dedicated Android emulator's `serial`, `avd`, `snapshot` and dedicated local `adb_port`. An optional `model` selects the evaluation model. Install the test App in that fixture. The job checks the emulator identity and snapshot and rejects devices visible to the ordinary task pool. The original task stays read-only.
 
 1. **Learn from cited evidence.** The worker freezes the current Skill library and runs the shared Learner and Reviewer against the task's read-only records. The initial packet gives the goal, outcome, counts, loaded Skill identities, clues and a chronological action directory with source references. The Learner can page in original actions, receipts, observations, screenshots or full Skill text when it needs to settle a question. This phase has zero device actions.
 2. **Select one reviewed candidate.** One App-scoped addition or revision enters the Console's paired regression path. If several qualify, the automatic flow stops with an ambiguity reason. A manual `skill-loop` CLI plan can name the exact target. The paired worker reports whole-file deletions and multi-file groups as unsupported. The shared Learner handles those operations through human-reviewed paths.
@@ -137,33 +150,19 @@ Supported semantic fields—`description`, `tags`, `triggers`, `app_aliases` and
 
 Reusable rules refer to purposes and observable mechanisms rather than this task's filename, amount, answer set or historical coordinates. Transfer-shaped wording is not transfer evidence. Rediscovering authored knowledge does not automatically establish incremental value over the complete authored library.
 
-## Examples and evidence boundaries
-
-In an isolated Android emulator test, ClickClick learned a shortcut for opening a note’s table of contents. Both Skill versions passed the same result and record preservation checks. Actions fell from five to one, and model requests from eleven to six. The verified low-impact revision published automatically. These figures describe this case and its frozen setup. See the [historical experiments](skill-learning-experiments.md) for other test conditions and results.
-
 ## Costs and device environment
 
 A declared disposable research environment may reuse audited device state. Source changes, unresolved effects and cleanup boundaries still require rechecks; independent cleanup must pass before candidate adjudication, ordinary validation or exit.
 
 Reads, exploration, compaction, repair, review, validation and environment work share explicit budgets. Provider retries and continuation do not reset them; writing, final review and cleanup retain capacity. Missing child receipts leave unknown costs or reserved upper bounds, not invented paid-call counts. Experimental limits are configurable; production thresholds still need calibration against reuse benefits.
 
-The October 7 blank-conversation jobs, including ordinary trials and environment work, used 31 requests/about 7.9 minutes for account language and 62 requests/about 16.9 minutes for language filtering. Native analysis/review used 10/30 requests and 0/6 compactions respectively, with native cache-read/input around 2–3%. Different task complexity prevents a controlled speed comparison. Some ordinary token usage is unavailable, so these counts cannot establish monetary cost.
-
 Exploration reuses device ownership, cancellation, observation and action boundaries. The evaluation controller invokes official initialization, scoring and cleanup where supported; failed initialization does not refute an app mechanism. Disposable official fixtures may expose scoped reset capabilities that personal devices do not receive. Unresolved effects remain explicit. Actions are not transactional rollbacks, and task initialization does not guarantee identical browser pages or account state.
 
 Ordinary completion records mechanical clues locally by default. An opted-in Android build change can start the Learner with existing task evidence and zero device actions. Explicit entry points authorize personal exploration and operator research. See [Learning cost and contribution policy](skill-learning-policy.md) for budgets and contribution scope.
 
-## Why the approach evolved
-
-The key move from unusable to useful was replacing operation summaries with evidence-supported decision improvements, then reviewing each claim at its actual scope rather than requiring success before learning. Continuous research memory and independent evidence access addressed forgotten phases, missing records and guidance-identity errors.
-
-The move toward better usability is spending only on unresolved questions: trajectory-first analysis, selective validation, exact evidence reuse and closure when successful review has no follow-up. Few-shot examples, schema cleanup, metadata and caching support this approach but cannot replace it. Changes evolved together without individual controlled ablations; no single fix receives credit for all outcomes.
-
 ## Current capability and remaining limits
 
-The implementation supports extracting local GUI procedures/pitfalls, independent review and selective ordinary-task validation. Task benefits, limited replication and cross-input evidence remain bound to their frozen conditions in [historical experiments](skill-learning-experiments.md). Separate local rules are not complete task-family procedure packages.
-
-Complex cross-app failure exploration, long-run average utility, causal effects across starting states, production cost and statistical reliability remain open questions. The automated paired path currently targets one Android App Skill at a time. Its verified coverage is bounded by the known setup, cases, observed branches and App build.
+The automated paired publication path targets one Android App Skill at a time. Verification covers the checked initial state, cases, preservation guards and App build. Cross-app rules are assessed according to their ownership and evidence.
 
 ## Implementation entry points
 
@@ -178,13 +177,14 @@ Complex cross-app failure exploration, long-run average utility, causal effects 
 - `control_api/skill_loop_jobs.py` and `evaluation/gui_skill_loop.py` run the Console job, paired evaluation and publication gate.
 - `evaluation/gui_skill_auto_plan.py`, `evaluation/gui_skill_case_recording.py` and `evaluation/gui_skill_case_registry.py` plan, verify and store cases.
 - `agent/skills/version_audit.py` and `evaluation/gui_skill_replay_evidence.py` bind build drift and script recovery to witnessed history.
+- OpenSpec design and evolution (development-repository experiment): historical decisions and experimental boundaries.
 
-## Historical validation and main configuration
+## Main configuration
 
-Quantitative reruns, common-library controls and cold-start costs are in [historical experiments](skill-learning-experiments.md). Personal optimization defaults to 24 model requests, 30 actions and 900 seconds, with explicit consent for model cost and device work. See [cost and contribution policy](skill-learning-policy.md) for ranges and interfaces. Research budgets are separate from ordinary tasks and do not retroactively define experimental cost.
+Personal learning jobs default to 24 model requests, 30 actions and 900 seconds. The Console requires explicit confirmation of model cost and device access. Ordinary tasks have separate budgets. See [learning cost and contribution policy](skill-learning-policy.md).
 
 <a id="quantitative-follow-up-2026-10-13"></a>
 <a id="common-library-follow-up-and-cost-fixes-2026-10-15"></a>
 <a id="current-loop-and-full-cold-start-costs-2026-10-15"></a>
 
-Former experiment sections now live in [historical validation](skill-learning-experiments.md).
+[Experiment and validation records](skill-learning-experiments.md)

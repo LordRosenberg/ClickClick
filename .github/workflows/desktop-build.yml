@@ -10,6 +10,10 @@ on:
         description: Unique desktop payload version (no release is published)
         required: true
         default: "0.1.0-desktop.1"
+      bundle_go_ios:
+        description: Include the pinned optional go-ios binary
+        type: boolean
+        default: false
 
 concurrency:
   group: desktop-build-${{ github.ref }}
@@ -144,16 +148,23 @@ jobs:
       - run: npm test
         working-directory: web
       - run: python -m pytest tests/test_desktop_onboarding.py tests/test_desktop_updates.py tests/test_desktop_tray.py tests/test_desktop_upgrade.py tests/test_console_settings.py tests/test_mcp_connection_handoff.py tests/test_http_mcp_isolation.py tests/test_task_skill_learning.py tests/test_skill_candidate_group.py tests/test_hitl.py tests/test_hitl_api.py tests/test_hitl_cli.py tests/test_hitl_policy.py tests/test_hitl_revision.py tests/test_task_steering.py tests/test_budget_failure_continuation.py tests/test_assistant_presentation.py tests/test_local_task_preview.py -q
+      - run: python -m pytest tests/test_ios_runtime.py tests/test_ios_driver_regressions.py tests/test_ios_integration_regressions.py tests/test_ios_loopback_forward.py tests/test_ios_setup_and_build.py tests/test_recovery_ios.py tests/test_ios_rpc_fencing.py tests/test_mixed_discovery.py tests/test_mixed_assistant_selection.py tests/test_mixed_device_api.py -q
+      - run: python -m pytest tests/test_native_desktop_driver.py tests/test_native_desktop_integration.py tests/test_native_desktop_workspace.py tests/test_windows_desktop.py tests/test_macos_desktop.py tests/test_task_frame_stream.py tests/test_ios_mjpeg.py -q
       - name: Build offline private-runtime installer
         env:
           CLICKCLICK_DESKTOP_BUILD_VERSION: ${{ needs.prepare.outputs.version }}
+          CLICKCLICK_BUNDLE_GO_IOS: ${{ inputs.bundle_go_ios || vars.CLICKCLICK_BUNDLE_GO_IOS == 'true' }}
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: >-
-          python scripts/build_desktop.py
-          --version $env:CLICKCLICK_DESKTOP_BUILD_VERSION
-          --keyboard-apk build/device-assets/keyboardservice/build/outputs/apk/debug/keyboardservice-debug.apk
-          --keyboard-source build/device-assets/ADBKeyboard-source.zip
+        run: |
+          $buildArgs = @(
+            "--version", $env:CLICKCLICK_DESKTOP_BUILD_VERSION,
+            "--keyboard-apk", "build/device-assets/keyboardservice/build/outputs/apk/debug/keyboardservice-debug.apk",
+            "--keyboard-source", "build/device-assets/ADBKeyboard-source.zip"
+          )
+          if ($env:CLICKCLICK_BUNDLE_GO_IOS -eq 'true') { $buildArgs += "--bundle-go-ios" }
+          python scripts/build_desktop.py @buildArgs
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:

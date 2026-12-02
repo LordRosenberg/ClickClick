@@ -543,6 +543,13 @@ def test_geometry_round_trip_and_generation_bounded_ring():
     ring.append(FrameHandle(b"b", 2.0, 2, geometry))
     result = ring.query(0, 3, 2)
     assert result.status == "partial"
+    ring.append(FrameHandle(b"c", 3.0, 2, geometry))
+    latest_history = ring.query(0, 3, 1, generation=2)
+    assert latest_history.status == "ok"
+    assert [frame.timestamp for frame in latest_history.frames] == [3.0]
+    first_history = ring.query(0, 3, 1, generation=2, single_sample="earliest")
+    assert first_history.status == "ok"
+    assert [frame.timestamp for frame in first_history.frames] == [2.0]
 
 
 def test_ring_reports_expired_history():

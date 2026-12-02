@@ -93,12 +93,14 @@ Each decision assembles role-specific stable prompts, current task/stage, budget
 
 ## Execution round and control boundaries
 
+Each task binds an authorized target and creates its roles through the common orchestration factory. Executor exposes tools according to the bound driver and current observation capabilities, then dispatches actions and consumes receipts. App, device and role scope checks govern the stage and Skill IDs handed down by Planner. A stale target or an incomplete dispatch feeds the next decision along with fresh evidence. See the [Computer Use Runtime design](computer-use-runtime.md) and [Skill delivery](skill-delivery.md).
+
 1. A role receives context; the model returns tool calls or a role submission.
 2. Runtime checks invocation identity, stage, observation, arguments and remaining budgets; eligible actions enter dispatch.
 3. Receipts and post-observations become durable facts; step and task state advance before assembling the next context.
 4. Continue, replan, review or terminate; pause, cancellation and user changes take effect at their control boundaries.
 
-New instructions can invalidate undispatched old calls. Dispatched operations first retain their actual result: obsolete plans cannot erase facts or undo phone effects. Interruptions never replay old actions; staged transactions, late responses and unknown outcomes follow the [recovery design](crash-recovery.md).
+New instructions can invalidate undispatched old calls. Dispatched operations first retain their actual result. After interruption, staged transactions, late receipts and fresh observations guide the next decision. See the [recovery design](crash-recovery.md).
 
 ## Budgets and main configuration
 

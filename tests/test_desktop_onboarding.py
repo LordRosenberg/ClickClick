@@ -278,6 +278,19 @@ async def test_pair_timeout_reaps_process_and_has_no_secret(monkeypatch):
     assert "654321" not in str(error.value)
 
 
+def test_desktop_build_requires_a_built_console(tmp_path, monkeypatch):
+    from scripts import build_desktop
+
+    monkeypatch.setattr(build_desktop, "REPO", tmp_path)
+    destination = tmp_path / "payload"
+    with pytest.raises(ValueError, match="Missing built Console"):
+        build_desktop.build_payload(
+            destination, version="0.4.0", keyboard_apk=tmp_path / "keyboard.apk",
+            keyboard_source=tmp_path / "keyboard.zip",
+        )
+    assert not destination.exists()
+
+
 def test_application_allowlist_excludes_private_and_internal(tmp_path):
     from desktop.packaging import application_files
     root = Path(__file__).resolve().parents[1]
@@ -301,7 +314,8 @@ def test_application_allowlist_excludes_private_and_internal(tmp_path):
     assert set(metadata["project"]["optional-dependencies"]["jev"]) <= set(metadata["project"]["optional-dependencies"]["desktop"])
     assert not any(p.startswith(("data/", "tests/", "openspec/", ".git/", ".agents/")) for p in files)
     assert {p for p in files if p.startswith("docs/")} == {
-        "docs/local-mcp.zh-CN.md", "docs/desktop-setup.zh-CN.md",
+        "docs/local-mcp.zh-CN.md", "docs/desktop-setup.zh-CN.md", "docs/ios-setup.zh-CN.md",
+        "docs/native-desktop-setup.zh-CN.md",
     }
     assert not any(".env" in p or "__pycache__" in p or "integrations/android_world" in p for p in files)
     assert not any(p.startswith("skills/") and ("mobileworld" in p or "androidworld" in p) for p in files)

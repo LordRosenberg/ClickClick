@@ -27,7 +27,8 @@ from control_api.data_sources import ConsoleDataSources
 from control_api.services import ObservabilityQueries, task_execution_elapsed_ms
 from control_api.sse import EventBus, TooManySubscribers
 from control_api.workbench import workbench_event, workbench_task, workbench_tool_details, workbench_updates
-from driver.pool import DriverPool
+from driver.desktop_target import is_desktop_binding
+from driver.pool import DriverPool, parse_device_key
 from driver.scrcpy_stream import REGISTRY as OBSERVATION_STREAMS
 from shared.artifacts import ArtifactStore
 from shared.chatgpt_auth import PendingDeviceLogin, chatgpt_status, poll_device_login, start_device_login
@@ -177,7 +178,7 @@ def create_app(
     from control_api.skill_loop_jobs import SkillLoopJobs, fixture_config
     from control_api.manual_script_replay import MANUAL_REPLAY_RECORD, prepare_draft
     from control_api.script_fixture_verification import ScriptFixtureVerification, replay_activity
-    from agent.skills.script_generation_jobs import ScriptGenerationJobs
+    from agent.skills.script_generation_jobs import ScriptGenerationJobs, can_regenerate_draft
     from shared.recovery_store import RECOVERING, RecoveryStore, RecoveryConflict
     from shared.recovery_runtime import RecoveryCoordinator
     recovery_store = RecoveryStore(db,artifacts)
@@ -328,6 +329,7 @@ def create_app(
         # race where the coroutine died without writing a terminal status).
         state = latest.state or AgentState(instruction=latest.instruction)
         orch._cancel(task_id, state, mode="orphan")
+        await orch.finish_native_desktop_task(task_id)
 
     def _force_cancel_orphan(task_id: str, t) -> dict[str, Any]:
         """Mark a non-terminal task cancelled when no asyncio runner exists."""
@@ -373,7 +375,7 @@ def create_app(
         out: list[dict[str, Any]] = []
         for d in inv:
             key = d.get("key") or d["serial"]
-            task_id = busy.get(key)
+            task_id = pool.busy_owner(key, busy)
             out.append(
                 {
                     **d,
@@ -470,13 +472,17 @@ def create_app(
 
     @app.post("/api/devices/{device_key:path}/initialize")
     async def initialize_device(device_key: str) -> dict[str, Any]:
+        if device_key.rsplit("/", 1)[-1].startswith("ios:"):
+            await pool.ios_inventory(wait=True)
         inventory = await pool.inventory()
         resolved, unknown = _resolve_device_keys([device_key], inventory)
         if unknown or not resolved:
             raise HTTPException(404, f"unknown or offline device: {device_key}")
         key = resolved[0]
-        if key in db.busy_serials():
+        if pool.busy_owner(key, db.busy_serials()) is not None:
             raise HTTPException(409, f"device busy: {key}")
+        if parse_device_key(key)[1].startswith("ios:") or is_desktop_binding(key):
+            return await pool.ensure_environment(key, force=True)
         async with pool.lock_for(key):
             driver = pool.get(key)
             initialize = getattr(driver, "initialize_environment", None)
@@ -539,11 +545,13 @@ def create_app(
             raise HTTPException(400, f"unknown or offline device_serials: {unknown}")
 
         busy = db.busy_serials()
-        conflicted = [s for s in serials if s in busy]
+        conflicted = {s: owner for s in serials if (owner := pool.busy_owner(s, busy))}
+        if len({pool.resource_key(s) for s in serials}) != len(serials):
+            raise HTTPException(409, "several selected targets share one input resource")
         if conflicted:
             raise HTTPException(
                 409,
-                f"device busy: { {s: busy[s] for s in conflicted} }",
+                f"device busy: {conflicted}",
             )
 
         created = []
@@ -574,7 +582,8 @@ def create_app(
                     enabled=settings.hitl_enabled if body.hitl_enabled is None else body.hitl_enabled,
                     max_queries=settings.hitl_max_queries, timeout_seconds=settings.hitl_timeout_seconds),
                     origin=origin, binding=binding)
-                recovery_store.enable(record.id,body.recovery_policy or settings.task_recovery_policy)
+                recovery_policy = orch.task_recovery_policy(serial, body.recovery_policy)
+                recovery_store.enable(record.id, recovery_policy)
                 if body.generate_test_script:
                     script_jobs.request(record.id)
                 created.append(record.model_dump())
@@ -588,6 +597,9 @@ def create_app(
 
     @app.post("/api/tasks")
     async def create_task(body: CreateTaskBody, background_tasks: BackgroundTasks):
+        if any(serial.strip().rsplit("/", 1)[-1].startswith("ios:") for serial in body.device_serials):
+            if not body.request_key or not db.get_submission(body.request_key):
+                await pool.ios_inventory(wait=True)
         async with _submission_lock:
             return await _create_task(body, background_tasks)
 
@@ -684,7 +696,9 @@ def create_app(
         )
 
         if not live or t.status == TaskStatus.WAITING_FOR_INPUT:
-            return _force_cancel_orphan(task_id, t)
+            result = _force_cancel_orphan(task_id, t)
+            await orch.finish_native_desktop_task(task_id)
+            return result
 
         asyncio.create_task(_hard_cancel_after(task_id))
         # Re-read in case the soft path already finished between request and now.
@@ -779,8 +793,8 @@ def create_app(
             raise HTTPException(409, "previous execution is still cleaning up")
         serial = task.device_serial
         if serial:
-            owner = db.busy_serials().get(serial)
-            if (owner is not None and owner != task_id) or pool.lock_for(serial).locked():
+            owner = pool.busy_owner(serial, db.busy_serials(), excluding_task=task_id)
+            if owner is not None or pool.lock_for(serial).locked():
                 raise HTTPException(409, "device is busy; checkpoint retained")
         from desktop.updates import require_admission
         require_admission(settings.data_dir)
@@ -1133,6 +1147,9 @@ def create_app(
         if not generation and task.generate_test_script:
             generation = {"status": "waiting"}
         activity = script_verification.activity(task_id, generation, manual_replay=task.status == TaskStatus.SUCCEEDED)
+        if (task.status == TaskStatus.SUCCEEDED and task.generate_test_script and generation
+                and can_regenerate_draft(generation)):
+            activity["can_regenerate"] = True
         for attempt, record in enumerate(db.list_agent_records(task_id, MANUAL_REPLAY_RECORD), 1):
             replay = db.get_task(record["key"])
             if replay is None:
@@ -1143,6 +1160,15 @@ def create_app(
                 "kind": "manual", "script_hash": record["payload"]["script_hash"],
             })
         return {"generation": generation, **activity}
+
+    @app.post("/api/tasks/{task_id}/script-generation/regenerate")
+    async def regenerate_script_draft(task_id: str) -> dict[str, Any]:
+        from desktop.updates import require_admission
+
+        require_admission(settings.data_dir)
+        if not script_jobs.regenerate_draft(task_id):
+            raise HTTPException(409, "script_draft_regeneration_unavailable")
+        return script_jobs.status(task_id)
 
     @app.post("/api/tasks/{task_id}/script-generation/replay")
     async def replay_script_draft(task_id: str, body: ReplayScriptDraftBody,
@@ -1196,6 +1222,7 @@ def create_app(
                         "script": script.model_dump(mode="json"), "script_hash": body.script_hash,
                         "serial": body.device_key, "parameters": body.parameters, "fixture": None,
                         "formal_recovery": False, "takeover_seconds": 30, "asset_root": asset_root,
+                        "replay_options": {"allow_launch_from_current_app": True},
                     })
                     db.append_agent_record(task_id, MANUAL_REPLAY_RECORD, replay_id, {"script_hash": body.script_hash})
                     HumanInputBroker(db).configure(replay_id, HitlConfig(enabled=True))
@@ -1596,6 +1623,7 @@ def create_app(
         if reconcile_task is not None:
             reconcile_task.cancel()
             await asyncio.gather(reconcile_task, return_exceptions=True)
+        await pool.stop_inventory()
         data_sources.close()
         try:
             if app.state.task_preview is not None:
@@ -1625,7 +1653,7 @@ def create_app(
             return JSONResponse({"detail": "HTTP MCP now runs as a separate local service; re-export the connection.",
                                  "mcp_url": http_base_url(settings) + "/mcp/"}, status_code=410)
     from control_api.setup import mount_setup_api
-    mount_setup_api(app, settings=settings, submission_lock=_submission_lock)
+    mount_setup_api(app, settings=settings, submission_lock=_submission_lock, scan_ios=pool.ios_inventory)
 
     # Mount last so the preview's stricter boundary also covers rejections by
     # existing middleware. It bypasses every original business route unchanged.
