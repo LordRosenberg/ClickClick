@@ -83,6 +83,18 @@
     "798681805": {
       "name": "ClickClick-0.3.3-windows-x86_64.exe",
       "downloads": 2
+    },
+    "820727094": {
+      "name": "ClickClick-0.3.4-macos-aarch64.zip",
+      "downloads": 0
+    },
+    "820727092": {
+      "name": "ClickClick-0.3.4-macos-x86_64.zip",
+      "downloads": 0
+    },
+    "820727130": {
+      "name": "ClickClick-0.3.4-windows-x86_64.exe",
+      "downloads": 0
     }
   },
   "schema": 1,
@@ -312,5 +324,5 @@
       "downloads": 52
     }
   ],
-  "sampled_at": "2026-12-02T05:06:21Z"
+  "sampled_at": "2026-12-02T05:15:01Z"
 }
