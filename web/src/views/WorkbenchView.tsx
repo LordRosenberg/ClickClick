@@ -194,6 +194,7 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
   const [diagnosticKey, setDiagnosticKey] = useState<string | null>(null);
   const [observation, setObservation] = useState<WorkbenchObservation | null>();
   const { timeline, task: fullTask } = useTaskTimeline(taskId, "poll");
+  const scriptsTab = useRef<HTMLButtonElement>(null);
   const calls = timeline.data?.calls ?? [];
   const queryKey = ["workbench-task", taskId] as const;
   const query = useQuery({ queryKey,
@@ -322,6 +323,10 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
   };
   const inspectStep = (key: string, toolKey?: string) => selectStep(key, true, toolKey);
   const closeStep = () => { setStepSelection(null); setObservation(undefined); };
+  const changeSection = (next: string) => {
+    setSection(next);
+    setObservation(undefined);
+  };
   return <>
     <WorkbenchHeader task={task}>
       <details className="wb-popover wb-execution-settings">
@@ -351,15 +356,12 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
         else if (section === "diagnostic" && diagnosticKey) setObservation(null);
         else setObservation(undefined);
       }} execution={
-      <Tabs className="flex min-h-0 flex-1 flex-col" value={section} onValueChange={next => {
-        setSection(next);
-        setObservation(undefined);
-      }}>
+      <Tabs className="flex min-h-0 flex-1 flex-col" value={section} onValueChange={changeSection}>
         <TabsList className="wb-workspace-tabs" aria-label={t("任务工作台")}>
           <TabsTrigger value="conversation">{t("任务对话")}</TabsTrigger>
           <TabsTrigger value="diagnostic">{t("诊断")}</TabsTrigger>
           <TabsTrigger value="learning">{t("Skill 学习")}</TabsTrigger>
-          <TabsTrigger value="scripts">{t("脚本录制与回放")}</TabsTrigger>
+          <TabsTrigger ref={scriptsTab} value="scripts">{t("脚本录制与回放")}</TabsTrigger>
         </TabsList>
         <TabsContent value="conversation" className="wb-workspace-panel" forceMount data-hidden={section !== "conversation" ? "" : undefined}>
           <div className="wb-metrics">
@@ -374,6 +376,10 @@ function RunningWorkbench({ taskId }: { taskId: string }) {
             jumpRequest={stepSelection?.locate ? stepSelection : null}
             onStep={key => { if (key === selectedKey && primarySelected) closeStep(); else selectStep(key, false); }}
             onCloseSubstep={closeStep}
+            onViewScriptProgress={writable && (task.generate_test_script ?? fullTask.data?.generate_test_script) ? () => {
+              changeSection("scripts");
+              scriptsTab.current?.focus();
+            } : undefined}
             stepDetail={selectedEntry?.kind === "role" && <WorkbenchStepDetail call={selectedEntry.call} selected={selectedEntry.number} />}
             renderQuestion={task.status === "waiting_for_input" && writable && section === "conversation"
               ? fallback => <HumanInputInbox taskId={taskId} onAdjust={() => input.current?.focus()} fallback={fallback} /> : undefined} />

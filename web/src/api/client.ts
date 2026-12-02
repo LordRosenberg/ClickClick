@@ -99,13 +99,23 @@ export async function getScriptGeneration(id: string): Promise<ScriptGeneration 
 export function approveScriptGeneration(id: string): Promise<ScriptGeneration> {
     return sendJson(`/api/tasks/${encodeURIComponent(id)}/script-generation/approve`, "POST");
 }
+export interface ManualScriptReplay {
+    script_hash: string;
+    parameters: Record<string, { max_length?: number }>;
+}
+export function replayScriptDraft(id: string, body: {
+    device_key: string; script_hash: string; request_key: string; parameters: Record<string, string>; confirmed: boolean;
+}): Promise<{ task_id: string }> {
+    return sendJson(`/api/tasks/${encodeURIComponent(id)}/script-generation/replay`, "POST", body);
+}
 export interface ScriptActivity {
     generation: ScriptGeneration | null;
+    manual_replay?: ManualScriptReplay;
     review?: { decision?: string | null; reason: string };
     steps: { id: string; before: unknown; action: unknown; after: unknown; source_step?: number;
         before_ref?: string | null; after_ref?: string | null }[];
     runs: {
-        attempt: number; task_id: string; status: string; reason?: string | null;
+        attempt: number; task_id: string; status: string; reason?: string | null; kind?: "manual"; script_hash?: string;
         steps: { seq: number; script_step_id?: string | null; origin?: string | null; action: unknown; result: { success?: boolean } | null;
             before_ref?: string | null; after_ref?: string | null }[];
         checks: { step_id: string; attempt: number; succeeded: boolean; execution: string; reason: string;

@@ -32,7 +32,7 @@ from shared.config import Settings
 from shared.db import Database
 from shared.recovery_context import current_execution
 from shared.recovery_runtime import RecoveryCoordinator, run_owned_task
-from shared.recovery_store import RecoveryStore, digest
+from shared.recovery_store import RecoveryStore, StaleOwner, digest
 from shared.schemas import AgentState, TaskStatus
 
 
@@ -317,16 +317,28 @@ async def resume_replay_task(orch, task_id, binding):
     previous = orch.db.get_agent_record(task_id, "gui_script_run", "final")
     if previous is not None:
         fixture = previous["payload"]["fixture"]
-    orch.db.update_task(task_id, status=TaskStatus.RUNNING)
-    result = await _execute_replay(
-        execution, script, settings=orch.settings, parameters=binding["parameters"],
-        fixture=fixture, formal_recovery=binding["formal_recovery"],
-        takeover_seconds=binding["takeover_seconds"],
-        asset_root=Path(binding["asset_root"]) if binding.get("asset_root") else None,
-        cancelled=lambda: orch.is_cancel_requested(task_id),
-        replay_options=binding.get("replay_options"),
-    )
-    return _save_result(execution, result, fixture)
+    try:
+        execution.store.check(execution.owner)
+        orch.db.update_task(task_id, status=TaskStatus.RUNNING)
+        result = await _execute_replay(
+            execution, script, settings=orch.settings, parameters=binding["parameters"],
+            fixture=fixture, formal_recovery=binding["formal_recovery"],
+            takeover_seconds=binding["takeover_seconds"],
+            asset_root=Path(binding["asset_root"]) if binding.get("asset_root") else None,
+            cancelled=lambda: orch.is_cancel_requested(task_id),
+            replay_options=binding.get("replay_options"),
+        )
+        return _save_result(execution, result, fixture)
+    except StaleOwner:
+        # Only the still-owned worker can settle an operator stop. A superseded
+        # worker must leave its successor's task and evidence alone.
+        desired = execution.store.check(execution.owner, allow_stopped=True)["desired_state"]
+        if desired == "cancel":
+            return orch._cancel(task_id, execution.state, mode="soft")
+        if desired == "pause":
+            status = orch._pause(task_id, execution.state)
+            return orch._finish_pause(task_id, execution.state) if status == TaskStatus.PAUSED else status
+        raise
 
 
 async def replay_owned(script, *, goal, settings, driver, serial, parameters, max_seconds, assist=None,

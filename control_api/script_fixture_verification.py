@@ -12,6 +12,34 @@ from zipfile import BadZipFile, ZipFile
 from control_api.skill_loop_jobs import fixture_config, run_fixture_worker
 
 
+def replay_activity(db, task, attempt, report):
+    """Read a replay receipt and its frames from the database that owns them."""
+    from agent.tool_registry import redact_value
+
+    def frame(observation_id):
+        row = db.get_agent_record(task.id, "observation", observation_id) if observation_id else None
+        return row["payload"].get("image_ref") if row else None
+
+    actions = [{
+        "seq": row["seq"], "script_step_id": row.get("script_step_id"),
+        "origin": row.get("origin"),
+        "action": row.get("submitted_action") or row.get("action"), "result": row.get("action_result"),
+        "before_ref": frame(row.get("observation_id")),
+        "after_ref": frame(row.get("after_observation_id")),
+    } for row in db.list_steps(task.id)]
+    receipt = report.get("receipt") or {}
+    return {
+        "attempt": attempt, "task_id": task.id, "status": report.get("status", task.status.value),
+        "reason": report.get("reason") or task.failure_reason,
+        "steps": [redact_value(action) for action in actions],
+        "checks": [redact_value({
+            **check, "before_ref": frame(check.get("before_observation_id")),
+            "after_ref": frame(check.get("after_observation_id")),
+        }) for check in (receipt.get("steps") or []) if isinstance(check, dict)],
+        "final_asserted": receipt.get("final_asserted"),
+    }
+
+
 class ScriptFixtureVerification:
     def __init__(self, settings, pool, fixture_slot):
         self.settings = settings
@@ -20,7 +48,7 @@ class ScriptFixtureVerification:
         self.root = settings.data_dir.resolve() / "recorded-script-verification"
         self.registry = settings.data_dir.resolve() / "scripts"
 
-    def activity(self, task_id, generation):
+    def activity(self, task_id, generation, *, manual_replay=False):
         """Project recording and replay evidence owned by this source task."""
         from shared.db import Database
         from agent.tool_registry import redact_value
@@ -55,6 +83,10 @@ class ScriptFixtureVerification:
         events = provenance.get("events", []) if provenance.get("task_id") == task_id else []
         steps = self._recorded_steps(task_id, script.get("steps", []), events)
         result = {"steps": [redact_value(step) for step in steps], "runs": []}
+        if (manual_replay and generation.get("status") == "draft" and generation.get("script_hash")
+                and script.get("steps") and script.get("platform", "android") == "android"):
+            result["manual_replay"] = {"script_hash": generation["script_hash"],
+                                       "parameters": script.get("parameters") or {}}
         if isinstance(review, dict) and isinstance(review.get("reason"), str):
             result["review"] = redact_value({key: review.get(key) for key in ("decision", "reason")})
         if not isinstance(run_id, str) or len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
@@ -80,28 +112,7 @@ class ScriptFixtureVerification:
                 if task is None or db.get_agent_record(task.id, "gui_script_run", "binding") is None:
                     continue
 
-                def frame(observation_id):
-                    row = db.get_agent_record(task.id, "observation", observation_id) if observation_id else None
-                    return row["payload"].get("image_ref") if row else None
-
-                actions = [{
-                    "seq": row["seq"], "script_step_id": row.get("script_step_id"),
-                    "origin": row.get("origin"),
-                    "action": row.get("submitted_action") or row.get("action"), "result": row.get("action_result"),
-                    "before_ref": frame(row.get("observation_id")),
-                    "after_ref": frame(row.get("after_observation_id")),
-                } for row in db.list_steps(task.id)]
-                receipt = report.get("receipt") or {}
-                result["runs"].append({
-                    "attempt": attempt, "task_id": task.id, "status": report.get("status", task.status.value),
-                    "reason": report.get("reason") or task.failure_reason,
-                    "steps": [redact_value(action) for action in actions],
-                    "checks": [redact_value({
-                        **check, "before_ref": frame(check.get("before_observation_id")),
-                        "after_ref": frame(check.get("after_observation_id")),
-                    }) for check in (receipt.get("steps") or []) if isinstance(check, dict)],
-                    "final_asserted": receipt.get("final_asserted"),
-                })
+                result["runs"].append(replay_activity(db, task, attempt, report))
             except sqlite3.Error:
                 # The verifier may have created the file but not its schema yet.
                 continue

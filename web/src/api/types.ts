@@ -100,6 +100,7 @@ export interface ScriptGeneration {
     status: "waiting" | "queued" | "running" | "verifying" | "draft" | "blocked" | "error";
     reason?: string;
     bundle_ref?: string;
+    script_hash?: string;
     verification_status?: string;
     verification_reason?: string | null;
 }

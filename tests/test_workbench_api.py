@@ -1,3 +1,4 @@
+import asyncio
 import json
 from hashlib import sha256
 from io import BytesIO
@@ -5,6 +6,7 @@ from zipfile import ZipFile
 
 from httpx import ASGITransport, AsyncClient
 
+from agent.skills.script_schema import GuiScript, script_fingerprint
 from agent.traces import TraceWriter
 from shared.hitl import HitlConfig, HumanInputBroker
 from shared.artifacts import ArtifactStore
@@ -12,6 +14,87 @@ from shared.db import Database
 from shared.schemas import TaskStatus, TraceEvent
 from shared.steering import SteeringInbox
 from tests.test_task_pause import app
+
+
+async def test_confirmed_draft_replays_on_owned_device_and_keeps_original_review(app, monkeypatch):
+    db = app.state.db
+    source = db.create_task("Record a demo")
+    db.update_task(source.id, status=TaskStatus.SUCCEEDED)
+    driver = app.state.driver_pool.get("fixture")
+
+    async def inventory():
+        return [{"key": "fixture", "driver_id": "local", "state": "device", "platform": "android"}]
+
+    monkeypatch.setattr(app.state.driver_pool, "inventory", inventory)
+    app_condition = {"type": "app_is", "app_id": "com.example.demo"}
+    script = {
+        "script_id": "demo", "app_id": "com.example.demo",
+        "parameters": {"query": {"max_length": 32}}, "initial": [app_condition], "final": [app_condition],
+        "steps": [{"id": "play", "before": [app_condition], "after": [app_condition],
+                   "action": {"type": "tap", "target": {"text": "Play"}}}],
+    }
+    fingerprint = script_fingerprint(GuiScript.model_validate_json(json.dumps(script)))
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("script.json", json.dumps({
+            "script": script, "script_hash": fingerprint, "provenance": {"task_id": source.id},
+            "review": {"decision": "pending", "reason": "Awaiting review"},
+        }))
+    bundle = app.state.artifacts.save_bytes("script_recording", buffer.getvalue(), ".zip")
+    generation = {"status": "draft", "bundle_ref": bundle, "script_hash": fingerprint}
+    db.append_agent_record(source.id, "script_generation", "mixed", generation)
+    body = {"device_key": "fixture", "script_hash": fingerprint, "request_key": "test-replay",
+            "parameters": {"query": "sample"}, "confirmed": True}
+    base = f"/api/tasks/{source.id}"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(f"{base}/script-activity")
+        assert response.json()["manual_replay"]["parameters"] == {"query": {"max_length": 32}}
+        path = f"{base}/script-generation/replay"
+        assert (await client.post(path, json={**body, "confirmed": False})).status_code == 400
+        assert (await client.post(path, json={**body, "parameters": {}})).status_code == 422
+        assert (await client.post(path, json={**body, "script_hash": "a" * 64})).status_code == 409
+        busy = db.create_task("Own the device", device_serial="fixture")
+        assert (await client.post(path, json=body)).status_code == 409
+        db.update_task(busy.id, status=TaskStatus.CANCELLED)
+        assert driver.actions == []
+
+        response = await client.post(path, json=body)
+        assert response.status_code == 200, response.text
+        replay_id = response.json()["task_id"]
+        handle = app.state.running_tasks.get(replay_id)
+        if handle:
+            await asyncio.wait_for(handle, 10)
+        assert (await client.post(path, json=body)).json()["task_id"] == replay_id
+        assert len(driver.actions) == 1
+        assert db.get_agent_record(replay_id, "gui_script_run", "binding")["payload"]["fixture"] is None
+        activity = (await client.get(f"{base}/script-activity")).json()
+        assert activity["generation"] == generation
+        assert activity["review"]["decision"] == "pending"
+        result, = activity["runs"]
+        assert result["kind"] == "manual" and result["status"] == "succeeded"
+        assert result["final_asserted"] is True and result["steps"][0]["before_ref"]
+
+        from evaluation import gui_script_host
+
+        entered, release = asyncio.Event(), asyncio.Event()
+        execute = gui_script_host._execute_replay
+
+        async def wait_for_pause(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await execute(*args, **kwargs)
+
+        monkeypatch.setattr(gui_script_host, "_execute_replay", wait_for_pause)
+        response = await client.post(path, json={**body, "request_key": "pause-replay"})
+        paused_id = response.json()["task_id"]
+        handle = app.state.running_tasks[paused_id]
+        await asyncio.wait_for(entered.wait(), 10)
+        pause = await client.post(f"/api/tasks/{paused_id}/pause")
+        assert pause.json()["status"] == "pausing"
+        release.set()
+        await asyncio.wait_for(handle, 10)
+        assert db.get_task(paused_id).status == TaskStatus.PAUSED
+        assert len(driver.actions) == 1
 
 
 async def test_workbench_keeps_large_pending_round_visible(app):

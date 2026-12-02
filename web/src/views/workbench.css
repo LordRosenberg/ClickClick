@@ -194,6 +194,15 @@
 .wb-question li { border: 1px solid var(--wb-line); border-radius: 0.45rem; padding: 0.12rem 0.55rem; color: var(--wb-muted); font-size: 0.8rem; }
 .wb-result[data-status="succeeded"] .wb-event-label { color: var(--wb-accent); }
 .wb-result[data-status="failed"] .wb-event-label { color: var(--wb-attention); }
+.wb-button.wb-result-script-link {
+  align-self: flex-start;
+  min-height: 2.5rem;
+  padding-inline: 0.85rem;
+  color: var(--wb-accent);
+  border-color: var(--wb-accent);
+  background: var(--wb-accent-wash);
+  font-weight: 600;
+}
 .wb-disclosure, .wb-model-pending, .wb-tool-text { color: var(--wb-muted); font-size: 0.82rem; }
 .wb-disclosure { margin-top: 0.35rem; }
 .wb-disclosure summary, .wb-model-pending { display: flex; align-items: center; gap: 0.42rem; }
@@ -291,13 +300,37 @@ dl.wb-popup dd { color: var(--wb-ink); text-align: end; overflow-wrap: anywhere;
 .wb-step-index { min-width: 0; max-width: min(33ch, 100%); }
 .wb-step-index select { min-width: 0; max-width: min(31ch, calc(100% - 1.5rem)); text-overflow: ellipsis; }
 .wb-step-choices { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.wb-script-header { background: var(--wb-surface); border: 1px solid var(--wb-line); border-radius: 0.65rem; }
+.wb-script-header-main { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 0.75rem 1rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--wb-line); }
+.wb-script-heading, .wb-script-actions { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+.wb-script-actions { flex-wrap: wrap; }
+.wb-script-heading-icon { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem;
+  border-radius: 0.45rem; background: var(--wb-accent-wash); color: var(--wb-accent); }
+.wb-script-status { font-size: 0.93rem; font-weight: 600; }
+.wb-script-status[data-unreviewed] { color: var(--wb-attention); }
+.wb-script-meta { color: var(--wb-muted); font-size: 0.78rem; line-height: 1.5; overflow-wrap: anywhere; }
+.wb-script-error { padding: 0.5rem 1rem; color: var(--err); font-size: 0.8rem; }
+.wb-button.wb-script-approve { color: var(--wb-accent); background: var(--wb-accent-wash); }
+.wb-script-replay-form { display: grid; gap: 0.8rem; padding: 0.85rem 1rem;
+  font-size: 0.82rem; border-bottom: 1px solid var(--wb-line); }
+.wb-script-replay-form label { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
+.wb-script-replay-form .wb-script-error { padding: 0; }
+.wb-script-parameter { width: 100%; padding: 0.45rem 0.65rem; border: 1px solid var(--border-hi);
+  border-radius: 0.5rem; background: var(--bg-1); color: var(--wb-ink); resize: vertical; }
+.wb-script-parameter:focus-visible { outline: 2px solid var(--neon); outline-offset: 2px; }
+.wb-script-header .wb-script-nav { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: center;
+  gap: 0.25rem; height: auto; padding: 0.4rem 0.65rem; background: transparent; }
+.wb-script-nav button { padding: 0.35rem 0.65rem; color: var(--wb-muted); font-size: 0.82rem; }
+.wb-script-nav button[data-state="active"] { color: var(--wb-accent); background: var(--wb-accent-wash); box-shadow: none; }
+.wb-script-content { margin-top: 0.9rem; }
 .wb-details-body { min-width: 0; padding: 0.9rem; }
 .wb-step-card { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.55rem; }
 .wb-step-card[aria-current="step"] { border-color: var(--cyan); }
 .wb-tab-filters { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.8rem; }
 .wb-root [data-role="planner"] { --wb-role-color: #ad7cff; --wb-role-wash: #2c2040; --wb-role-line: #7954ba; }
 .wb-root :is([data-role="executor"], [data-role="script"]) { --wb-role-color: #29d6f2; --wb-role-wash: #122e38; --wb-role-line: #22899b; }
-.wb-root [data-role="learner"] { --wb-role-color: #59d89d; --wb-role-wash: #19392d; --wb-role-line: #468564; }
+.wb-root :is([data-role="learner"], [data-role="script-author"]) { --wb-role-color: #59d89d; --wb-role-wash: #19392d; --wb-role-line: #468564; }
 .wb-root [data-role="reviewer"] { --wb-role-color: #f4bd77; --wb-role-wash: #3d2e20; --wb-role-line: #926c39; }
 .wb-root [data-role="user"] { --wb-role-color: var(--wb-accent); --wb-role-wash: var(--wb-accent-wash); }
 .wb-root :is([data-role="system"], [data-role="clickclick"]) { --wb-role-color: var(--wb-muted); --wb-role-wash: var(--wb-surface); }

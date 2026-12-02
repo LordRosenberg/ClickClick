@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, Check, ChevronDown, CircleAlert, LoaderCircle, MessageCircle, Minus, Pause, Play, UserRound } from "lucide-react";
+import { ArrowDown, ArrowRight, Check, ChevronDown, CircleAlert, LoaderCircle, MessageCircle, Minus, Pause, Play, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { HarnessInputTree } from "@/components/HarnessInputTree";
 import { WorkbenchRoleMessage } from "@/components/WorkbenchRoleMessage";
@@ -289,11 +289,12 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
   </div>;
 }
 
-export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, onStep, onCloseSubstep, selectedStep, selectedToolKey, jumpRequest, stepDetail }: {
+export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, onStep, onCloseSubstep, onViewScriptProgress, selectedStep, selectedToolKey, jumpRequest, stepDetail }: {
   task: WorkbenchTask; steps: WorkbenchStep[]; rows: Map<string, FeedRow>; connection: string;
   renderQuestion?: (fallback?: ReactNode) => ReactNode;
   onStep: (key: string) => void;
   onCloseSubstep: () => void;
+  onViewScriptProgress?: () => void;
   selectedStep: string | null; selectedToolKey?: string; jumpRequest: object | null; stepDetail?: ReactNode;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
@@ -434,12 +435,15 @@ export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, o
         {task.status === "waiting_for_input" && !renderQuestion && <p className="wb-waiting" role="status">{t("等待你回复或修改任务")}</p>}
         {["succeeded", "failed", "cancelled"].includes(task.status) && <div className="wb-exchange">
           <article className="wb-result" data-status={task.status}>
-          <header className="wb-event-label">
-            {task.status === "succeeded" ? <Check size={16} aria-hidden /> : <CircleAlert size={16} aria-hidden />}
-            {t(task.status === "succeeded" ? "任务结果" : task.status === "failed" ? "任务未完成" : "任务已取消")}
-          </header>
-          <p>{(task.status === "succeeded" ? task.result : task.failure_reason?.replace(/^[a-z][a-z0-9_]+:\s*/i, "")) || t(taskStatusLabel[task.status])}</p>
+            <header className="wb-event-label">
+              {task.status === "succeeded" ? <Check size={16} aria-hidden /> : <CircleAlert size={16} aria-hidden />}
+              {t(task.status === "succeeded" ? "任务结果" : task.status === "failed" ? "任务未完成" : "任务已取消")}
+            </header>
+            <p>{(task.status === "succeeded" ? task.result : task.failure_reason?.replace(/^[a-z][a-z0-9_]+:\s*/i, "")) || t(taskStatusLabel[task.status])}</p>
           </article>
+          {onViewScriptProgress && <button type="button" className="wb-button wb-result-script-link" onClick={onViewScriptProgress}>
+            {t("查看脚本录制进展")}<ArrowRight size={15} aria-hidden />
+          </button>}
         </div>}
       </div>
     </div>

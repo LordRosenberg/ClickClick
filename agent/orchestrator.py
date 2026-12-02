@@ -271,12 +271,11 @@ class Orchestrator:
     ) -> TaskStatus:
         from agent.pause import TaskPauseRequested
 
-        if state.recovery or state.revisable.checkpoint_version:
-            replay = self.db.get_agent_record(task_id, "gui_script_run", "binding")
-            if replay is not None:
-                from evaluation.gui_script_host import resume_replay_task
+        replay = self.db.get_agent_record(task_id, "gui_script_run", "binding")
+        if replay is not None:
+            from evaluation.gui_script_host import resume_replay_task
 
-                return await resume_replay_task(self, task_id, replay["payload"])
+            return await resume_replay_task(self, task_id, replay["payload"])
 
         budget_check = getattr(self, "exhausted_budget", None)
         if budget_check is not None and (dimension := budget_check(state)) is not None:

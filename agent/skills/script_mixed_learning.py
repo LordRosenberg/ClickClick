@@ -45,7 +45,7 @@ together. Keep genuine follow-ups that add a task requirement or depend on an ea
 For a gap, after_observation may name the next retained action's before source and after must
 match that frame. Choose the recording mode per event. For a native indexed control use mode tree.
 An observed tap_xy lacks an exact tree binding and must use mode visual. For these visual
-steps only return event and mode; the vision Learner will bind the demonstrated point.
+steps only return event and mode; the visual stage of the Script Author will bind the demonstrated point.
 A leading launch uses mode launch without action or before fields.
 
 For each tree step supply action, before, and after. For back, the action is exactly

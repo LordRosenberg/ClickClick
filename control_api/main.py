@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
+from zipfile import BadZipFile
 
 import uvicorn
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Response
@@ -59,6 +61,15 @@ class CreateTaskBody(BaseModel):
 class RecoverTaskBody(BaseModel):
     model_config={"extra":"forbid"}
     request_key: str = Field(min_length=1,max_length=160)
+
+
+class ReplayScriptDraftBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    device_key: str = Field(min_length=1, max_length=256)
+    request_key: str = Field(min_length=1, max_length=64)
+    script_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    parameters: dict[str, str] = Field(max_length=32)
+    confirmed: bool = Field(strict=True)
 
 
 class SkillUpsertBody(BaseModel):
@@ -164,7 +175,8 @@ def create_app(
     )
     app.state.orchestrator = orch
     from control_api.skill_loop_jobs import SkillLoopJobs, fixture_config
-    from control_api.script_fixture_verification import ScriptFixtureVerification
+    from control_api.manual_script_replay import MANUAL_REPLAY_RECORD, prepare_draft
+    from control_api.script_fixture_verification import ScriptFixtureVerification, replay_activity
     from agent.skills.script_generation_jobs import ScriptGenerationJobs
     from shared.recovery_store import RECOVERING, RecoveryStore, RecoveryConflict
     from shared.recovery_runtime import RecoveryCoordinator
@@ -1120,7 +1132,77 @@ def create_app(
         generation = script_jobs.status(task_id)
         if not generation and task.generate_test_script:
             generation = {"status": "waiting"}
-        return {"generation": generation, **script_verification.activity(task_id, generation)}
+        activity = script_verification.activity(task_id, generation, manual_replay=task.status == TaskStatus.SUCCEEDED)
+        for attempt, record in enumerate(db.list_agent_records(task_id, MANUAL_REPLAY_RECORD), 1):
+            replay = db.get_task(record["key"])
+            if replay is None:
+                continue
+            final = db.get_agent_record(replay.id, "gui_script_run", "final")
+            activity["runs"].append({
+                **replay_activity(db, replay, attempt, final["payload"] if final else {}),
+                "kind": "manual", "script_hash": record["payload"]["script_hash"],
+            })
+        return {"generation": generation, **activity}
+
+    @app.post("/api/tasks/{task_id}/script-generation/replay")
+    async def replay_script_draft(task_id: str, body: ReplayScriptDraftBody,
+                                  background_tasks: BackgroundTasks) -> dict[str, str]:
+        from desktop.updates import require_admission
+        from shared.hitl import HitlConfig, HumanInputBroker
+        from shared.recovery_store import digest
+
+        if not body.confirmed:
+            raise HTTPException(400, "script_replay_confirmation_required")
+        key = f"script-replay:{task_id}:{body.request_key}"
+        fingerprint = digest(body.model_dump())
+        async with _submission_lock:
+            if existing := db.get_submission(key):
+                if existing["request_hash"] != fingerprint:
+                    raise HTTPException(409, "script_replay_request_conflict")
+                replay_id = existing["task_ids"][0]
+            else:
+                source = db.get_task(task_id)
+                if source is None:
+                    raise HTTPException(404, "task not found")
+                draft = script_jobs.status(task_id) or {}
+                if (source.status != TaskStatus.SUCCEEDED or draft.get("status") != "draft"
+                        or not draft.get("bundle_ref") or draft.get("script_hash") != body.script_hash):
+                    raise HTTPException(409, "script_replay_draft_unavailable")
+                device = next((item for item in await pool.inventory() if item.get("key") == body.device_key), None)
+                if (not device or device.get("driver_id") != "local" or device.get("state") != "device"
+                        or device.get("platform", "android") != "android"):
+                    raise HTTPException(409, "script_replay_device_unavailable")
+                if body.device_key in db.busy_serials():
+                    raise HTTPException(409, "script_replay_device_busy")
+                require_admission(settings.data_dir)
+                try:
+                    script, asset_root = await asyncio.to_thread(
+                        prepare_draft, artifacts.resolve(draft["bundle_ref"]),
+                        settings.data_dir.resolve() / "manual-script-replay" / uuid4().hex,
+                        body.script_hash, body.parameters,
+                    )
+                except (BadZipFile, KeyError, OSError, ValueError) as exc:
+                    raise HTTPException(422, "script_replay_invalid_draft_or_parameters") from exc
+
+                goal = f"Script test · {script.app_id}"
+                state = AgentState(instruction=goal)
+                state.revisable.limits.deadline_at = time.time() + (settings.default_task_seconds or 900)
+                state.revisable.limits.device_actions = settings.default_task_device_actions
+                with db.transaction():
+                    if body.device_key in db.busy_serials():
+                        raise HTTPException(409, "script_replay_device_busy")
+                    replay_id = db.create_task(goal, state, device_serial=body.device_key).id
+                    db.append_agent_record(replay_id, "gui_script_run", "binding", {
+                        "script": script.model_dump(mode="json"), "script_hash": body.script_hash,
+                        "serial": body.device_key, "parameters": body.parameters, "fixture": None,
+                        "formal_recovery": False, "takeover_seconds": 30, "asset_root": asset_root,
+                    })
+                    db.append_agent_record(task_id, MANUAL_REPLAY_RECORD, replay_id, {"script_hash": body.script_hash})
+                    HumanInputBroker(db).configure(replay_id, HitlConfig(enabled=True))
+                    recovery_store.enable(replay_id, "manual")
+                    db.save_submission(key, fingerprint, [replay_id])
+            background_tasks.add_task(_schedule_run, replay_id)
+        return {"task_id": replay_id}
 
     @app.get("/api/tasks/{task_id}/script-generation/download")
     async def download_generated_script(task_id: str) -> FileResponse:

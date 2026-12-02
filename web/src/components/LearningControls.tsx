@@ -31,7 +31,7 @@ export function LearningControls({ taskId }: { taskId: string }) {
   });
   const loop = loopQuery.data?.closure;
   const modeName = useId();
-  const [panel, setPanel] = useState<"learn" | "report" | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const [runRegression, setRunRegression] = useState(false);
   const [acceptCost, setAcceptCost] = useState(false);
   const [allowDevice, setAllowDevice] = useState(false);
@@ -96,18 +96,35 @@ export function LearningControls({ taskId }: { taskId: string }) {
   const loopReasonLabel = loopHasCandidate ? undefined : skillLoopReasonLabel(loop?.reason);
   return (
     <div className="learning-controls">
-      <div className="learning-controls-actions">
-        <button type="button" aria-expanded={panel === "learn"} aria-controls={`${modeName}-learn`}
-          onClick={() => setPanel(panel === "learn" ? null : "learn")}>
-          <Sparkles size={15} aria-hidden />{t("Skills 自学习")}<ChevronDown size={14} aria-hidden />
-        </button>
-        <button type="button" aria-expanded={panel === "report"} aria-controls={`${modeName}-report`}
-          onClick={() => setPanel(panel === "report" ? null : "report")}>
-          <FileBarChart size={15} aria-hidden />{t("任务统计报告")}<ChevronDown size={14} aria-hidden />
-        </button>
-        {(active || learningOnDevice) && panel !== "learn" && <span role="status" className="text-xs text-text-mute">{t("学习运行中")}</span>}
-      </div>
-      <section hidden={panel !== "learn"} id={`${modeName}-learn`} className="learning-controls-body">
+      <section className="learning-controls-body" aria-labelledby={`${modeName}-heading`}>
+        <header className="learning-controls-header">
+          <div>
+            <h2 id={`${modeName}-heading`}>{t("Skills 自学习")}</h2>
+            <p>{t("用本次任务记录改进 Skill。选择学习方式，勾选本次授权后开始学习。")}</p>
+          </div>
+          <Button type="button" variant="outline" size="sm" className="gap-2"
+            aria-expanded={reportOpen} aria-controls={`${modeName}-report`} onClick={() => setReportOpen(open => !open)}>
+            <FileBarChart size={15} aria-hidden />{t("任务统计报告")}
+            <ChevronDown size={14} aria-hidden className={reportOpen ? "rotate-180" : undefined} />
+          </Button>
+        </header>
+        <section hidden={!reportOpen} id={`${modeName}-report`} className="learning-report-body" aria-label={t("任务统计报告")}>
+          <p>{t("报告导出默认关闭；报告不包含指令、截图、输入内容或设备标识。可手动下载后用于反馈，不会自动上传。")}</p>
+          {prefs.data && !prefs.data.contribution_enabled && <Link className="text-cyan hover:underline" to="/setup">{t("打开导出设置")}</Link>}
+          <Button variant="outline" size="sm" className="w-fit" disabled={!prefs.data?.contribution_enabled || contribution.isPending}
+            onClick={() => contribution.mutate()}>{t("预览任务统计报告")}</Button>
+          {preview && prefs.data?.contribution_enabled && <div>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{JSON.stringify(preview, null, 2)}</pre>
+            <Button variant="outline" size="sm" onClick={() => {
+              const blob = new Blob([JSON.stringify(preview, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a"); link.href = url; link.download = "learning-contribution.json";
+              link.click(); URL.revokeObjectURL(url);
+            }}>{t("下载报告")}</Button>
+          </div>}
+          {[prefs.error, contribution.error].filter(Boolean).map((error, i) =>
+            <p key={i} className="text-err">{String(error)}</p>)}
+        </section>
         <fieldset className="learning-controls-config" disabled={starting || active}>
           <fieldset className="learning-mode-grid">
             <legend>{t("学习方式")}</legend>
@@ -133,8 +150,11 @@ export function LearningControls({ taskId }: { taskId: string }) {
           </fieldset>
         </fieldset>
         <div className="learning-controls-footer">
-          <Button type="button" size="sm" disabled={!acceptCost || !allowDevice || !validBudget || starting || active}
-            onClick={() => { stop.reset(); optimize.mutate(runRegression); }}>{starting ? t("正在启动学习…") : t("开始学习")}</Button>
+          <Button type="button" size="sm" className="gap-2"
+            disabled={!acceptCost || !allowDevice || !validBudget || starting || active}
+            onClick={() => { stop.reset(); optimize.mutate(runRegression); }}>
+            <Sparkles size={15} aria-hidden />{t(starting ? "正在启动学习…" : "开始学习")}
+          </Button>
           {(active || learningOnDevice) && <Button type="button" variant="outline" size="sm"
             disabled={stop.isPending || (learningOnDevice ? Boolean(stoppingOnDevice) : loop?.phase === "cancelling")}
             onClick={() => stop.mutate(!learningOnDevice)}>{t("停止本次学习")}</Button>}
@@ -168,23 +188,6 @@ export function LearningControls({ taskId }: { taskId: string }) {
         {(runRegression || active) && loopQuery.isError && <p role="alert" className="text-err">{t("无法读取 Skills 自学习状态。")}</p>}
         {[optimize.error, stop.error].map((error, i) => error && <p key={i} role="alert" className="text-err">{t(skillLoopApiError(error))}</p>)}
         {defaults.error && <p className="text-err" role="alert">{String(defaults.error)}</p>}
-      </section>
-      <section hidden={panel !== "report"} id={`${modeName}-report`} className="learning-controls-body">
-        <p>{t("报告导出默认关闭；报告不包含指令、截图、输入内容或设备标识。可手动下载后用于反馈，不会自动上传。")}</p>
-        {prefs.data && !prefs.data.contribution_enabled && <Link className="text-cyan hover:underline" to="/setup">{t("打开导出设置")}</Link>}
-        <Button variant="outline" size="sm" className="w-fit" disabled={!prefs.data?.contribution_enabled || contribution.isPending}
-          onClick={() => contribution.mutate()}>{t("预览任务统计报告")}</Button>
-        {preview && prefs.data?.contribution_enabled && <div>
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{JSON.stringify(preview, null, 2)}</pre>
-          <Button variant="outline" size="sm" onClick={() => {
-            const blob = new Blob([JSON.stringify(preview, null, 2)], { type: "application/json" });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a"); link.href = url; link.download = "learning-contribution.json";
-            link.click(); URL.revokeObjectURL(url);
-          }}>{t("下载报告")}</Button>
-        </div>}
-        {[prefs.error, contribution.error].filter(Boolean).map((error, i) =>
-          <p key={i} className="text-err">{String(error)}</p>)}
       </section>
     </div>
   );
