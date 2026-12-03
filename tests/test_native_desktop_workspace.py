@@ -175,17 +175,23 @@ asyncio.run(start())
 
 
 async def _wait_output(backend, process, *, expected, terminal=False):
-    async with asyncio.timeout(15):
-        while True:
-            output = await run(backend, "desktop_process_output", process_id=process,
-                               stdout_offset=0, stderr_offset=0)
-            data = output.data
-            if data["status"] in {"failed", "unknown"} or data["status"] in {"exited", "cancelled"}:
-                assert expected in data["stdout"], data
-                return data
-            if not terminal and expected in data["stdout"]:
-                return data
-            await asyncio.sleep(0.1)
+    data = {}
+    try:
+        # Hosted runners can take longer to finish a native shell invocation.
+        # The backend still reports an unavailable supervisor on its own deadline.
+        async with asyncio.timeout(45):
+            while True:
+                output = await run(backend, "desktop_process_output", process_id=process,
+                                   stdout_offset=0, stderr_offset=0)
+                data = output.data
+                if data["status"] in {"failed", "unknown", "exited", "cancelled"}:
+                    assert expected in data["stdout"], data
+                    return data
+                if not terminal and expected in data["stdout"]:
+                    return data
+                await asyncio.sleep(0.1)
+    except TimeoutError:
+        pytest.fail(f"Timed out waiting for {expected!r} from {process}. Last receipt: {data!r}")
 
 
 @pytest.mark.asyncio
