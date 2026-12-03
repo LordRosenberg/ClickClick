@@ -1,18 +1,59 @@
 export type SetupRequest = <T>(path: string, body?: unknown) => Promise<T>;
 export type Mode = "api" | "subscription";
 // Shortcut names, not an account entitlement list. Keep custom IDs available.
-// Source: https://developers.openai.com/api/docs/models/all (2026-10-07).
+// Sources: OpenAI's API model catalog and the bundled Codex model list.
 const GPT_PRESETS = [
-  ["gpt-5.6-sol", "GPT-5.6 Sol"],
+  ["gpt-6.2-sol", "GPT-6.2 Sol"],
+  ["gpt-6.2-astra", "GPT-6.2 Astra"],
+  ["gpt-6.1-terra", "GPT-6.1 Terra"],
   ["gpt-6.1-sol", "GPT-6.1 Sol"],
   ["gpt-6-astra", "GPT-6 Astra"],
   ["gpt-6-sol", "GPT-6 Sol"],
   ["gpt-6-luna", "GPT-6 Luna"],
+  ["gpt-5.6-sol", "GPT-5.6 Sol"],
   ["gpt-5.6-terra", "GPT-5.6 Terra"],
   ["gpt-5.6-luna", "GPT-5.6 Luna"],
 ] as const;
-export function modelPresets(mode: Mode) {
+export type ModelPreset = { id: string; label: string };
+const subscriptionCatalogKey = "clickclick.subscription-model-catalog";
+const codexCatalogUrl = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
+const gptSlug = /^gpt-\d[-.a-z0-9]{0,75}$/;
+
+export function modelPresets(mode: Mode, subscriptionPresets?: ModelPreset[]) {
+  if (mode === "subscription" && subscriptionPresets?.length) return subscriptionPresets;
   return GPT_PRESETS.map(([slug, label]) => ({ id: `${mode === "api" ? "openai" : "chatgpt"}/${slug}`, label }));
+}
+
+export function loadSubscriptionModelPresets(): ModelPreset[] | undefined {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(subscriptionCatalogKey) ?? "null");
+    if (Array.isArray(saved) && saved.length && saved.every(model =>
+      typeof model?.id === "string" && model.id.startsWith("chatgpt/") && gptSlug.test(model.id.slice(8)) &&
+      typeof model.label === "string" && model.label.length <= 80)) return saved;
+  } catch { /* Browser storage is optional. */ }
+  return undefined;
+}
+
+export async function refreshSubscriptionModelPresets(): Promise<ModelPreset[]> {
+  const response = await fetch(codexCatalogUrl, {
+    cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) throw new Error("Codex model catalog unavailable");
+  const catalog: unknown = await response.json();
+  const entries = catalog && typeof catalog === "object" && "models" in catalog ? catalog.models : undefined;
+  const presets = new Map<string, ModelPreset>();
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      if (entry?.visibility !== "list" || typeof entry.slug !== "string" || !gptSlug.test(entry.slug)) continue;
+      const id = `chatgpt/${entry.slug}`;
+      const label = typeof entry.display_name === "string" ? entry.display_name.trim().slice(0, 80) : "";
+      if (!presets.has(id)) presets.set(id, { id, label: label || entry.slug });
+    }
+  }
+  if (!presets.size) throw new Error("No selectable Codex models");
+  const models = [...presets.values()];
+  try { localStorage.setItem(subscriptionCatalogKey, JSON.stringify(models)); } catch { /* Browser storage is optional. */ }
+  return models;
 }
 export const ROLE_LABELS = {
   default_model: "默认模型", manager_model: "Planner + Reviewer", executor_model: "Executor",
@@ -73,8 +114,7 @@ export function renameModel(profile: Profile, index: number, id: string): Profil
   }
   return result;
 }
-export function roleModelOptions(mode: Mode, profile: Profile) {
-  const presets = modelPresets(mode);
+export function roleModelOptions(mode: Mode, profile: Profile, presets = modelPresets(mode)) {
   const ids = new Set(presets.map(model => model.id));
   return [...presets, ...profile.models.filter(model => model.id && !ids.has(model.id))
     .map(model => ({ id: model.id, label: model.id }))];
@@ -84,9 +124,9 @@ export function resolvedRoleModel(profile: Profile, role: Role): string {
   if (role === "skill_learner_model") return profile.skill_learner_model || resolvedRoleModel(profile, "manager_model");
   return profile[role] || profile.default_model;
 }
-export function selectRoleModel(profile: Profile, role: Role, id: string, mode: Mode): Profile {
+export function selectRoleModel(profile: Profile, role: Role, id: string, mode: Mode, presets = modelPresets(mode)): Profile {
   if (!id || profile.models.some(model => model.id === id)) return { ...profile, [role]: id };
-  if (!modelPresets(mode).some(model => model.id === id)) return profile;
+  if (!presets.some(model => model.id === id)) return profile;
   return addRoleModel(profile, role, id, mode);
 }
 export function selectCustomRoleModel(profile: Profile, role: Role, name: string, mode: Mode): Profile {

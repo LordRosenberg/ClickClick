@@ -7,7 +7,7 @@ import { ChatGPTLoginCard } from "@/components/ChatGPTLoginCard";
 import { getLearningPreferences, updateLearningPreferences } from "@/api/client";
 import type { LearningPreferences } from "@/api/client";
 import { emptyModel, emptyProfile, renameModel, settingsPayload, modelPresets, roleModelOptions, resolvedRoleModel,
-  selectRoleModel, selectCustomRoleModel, ROLE_LABELS } from "@/lib/console-settings";
+  selectRoleModel, selectCustomRoleModel, loadSubscriptionModelPresets, refreshSubscriptionModelPresets, ROLE_LABELS } from "@/lib/console-settings";
 import type { Mode, ModelSettings, Profile, Role, RuntimeSettings, SettingsSummary, SetupRequest, JevSettings } from "@/lib/console-settings";
 import { KeyRound, UserRound, Check, Save } from "lucide-react";
 
@@ -38,14 +38,16 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
   const [customModels, setCustomModels] = useState<Set<number>>(new Set());
   const [customRoleNames, setCustomRoleNames] = useState<Partial<Record<Role, string>>>({});
   const [editingModelIndex, setEditingModelIndex] = useState<number>();
+  const [subscriptionPresets, setSubscriptionPresets] = useState(loadSubscriptionModelPresets);
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">();
   const modelPicker = useRef<HTMLSelectElement>(null);
   const savedProfile = profiles[mode] ?? emptyProfile(mode);
   const profile = savedProfile.models.length ? savedProfile : emptyProfile(mode);
   const defaultIndex = Math.max(0, profile.models.findIndex(item => item.id === profile.default_model));
   const index = editingModelIndex != null && editingModelIndex < profile.models.length ? editingModelIndex : defaultIndex;
   const model = profile.models[index];
-  const presets = modelPresets(mode);
-  const roleOptions = roleModelOptions(mode, profile);
+  const presets = modelPresets(mode, subscriptionPresets);
+  const roleOptions = roleModelOptions(mode, profile, presets);
   const modelName = (id: string) => presets.find(preset => preset.id === id)?.label ?? (id || t("自定义模型"));
   const modelUsers = (id: string) => (Object.keys(ROLE_LABELS) as Role[])
     .filter(role => role !== "default_model" && resolvedRoleModel(profile, role) === id)
@@ -54,6 +56,16 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
     const position = models.findIndex(item => item.id === id);
     if (position !== -1) setEditingModelIndex(position);
     modelPicker.current?.focus();
+  }
+
+  async function refreshModelList() {
+    setCatalogStatus("loading");
+    try {
+      setSubscriptionPresets(await refreshSubscriptionModelPresets());
+      setCatalogStatus("ready");
+    } catch {
+      setCatalogStatus("error");
+    }
   }
 
   const load = async () => {
@@ -111,7 +123,7 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
           setCustomRoleNames(previous => ({ ...previous, [role]: "" }));
         } else {
           clearCustomName();
-          changeProfile(selectRoleModel(profile, role, e.target.value, mode));
+          changeProfile(selectRoleModel(profile, role, e.target.value, mode, presets));
         }
       }}>
         <option value="">{role === "default_model" ? t("选择默认模型") : role === "skill_learner_model" ? t("跟随 Planner + Reviewer") : role === "skill_reviewer_model" ? t("跟随 Skill Learner") : t("跟随默认模型")}</option>
@@ -157,7 +169,15 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
     {mode === "subscription" && <ChatGPTLoginCard request={request} beforeLogin={save} disabled={busy || !runtime || !profile.default_model} />}
       <div className="grid items-start gap-6 border-t border-border pt-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section className="min-w-0 space-y-5 rounded-xl border border-border bg-bg-base/30 p-4 sm:p-5">
-          <h3 className="text-base font-semibold">{t("模型选择")}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">{t("模型选择")}</h3>
+            {mode === "subscription" && <button type="button" className={button + " !px-3 !py-1.5 !text-xs"}
+              disabled={catalogStatus === "loading"} onClick={() => void refreshModelList()}>
+              {t(catalogStatus === "loading" ? "正在刷新模型列表" : "刷新模型列表")}
+            </button>}
+          </div>
+          {mode === "subscription" && catalogStatus === "ready" && <p role="status" className="text-xs text-text-mute">{t("模型列表已更新")}</p>}
+          {mode === "subscription" && catalogStatus === "error" && <p role="alert" className="text-xs text-err">{t("暂时无法刷新，已保留原有模型列表。")}</p>}
           {roleCard("default_model", ROLE_LABELS.default_model)}
           <div className="space-y-3 border-t border-border pt-4">
             <h4 className="text-sm font-medium">{t("为不同角色选择模型（可选）")}</h4>

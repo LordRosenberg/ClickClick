@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyProfile, renameModel, settingsPayload, modelPresets, roleModelOptions, resolvedRoleModel, selectRoleModel, selectCustomRoleModel } from "../src/lib/console-settings.ts";
+import { emptyProfile, renameModel, settingsPayload, modelPresets, roleModelOptions, resolvedRoleModel, selectRoleModel, selectCustomRoleModel, refreshSubscriptionModelPresets } from "../src/lib/console-settings.ts";
 
 test("subscription starts with an editable model and matching default role", () => {
   const profile = emptyProfile("subscription");
@@ -8,6 +8,23 @@ test("subscription starts with an editable model and matching default role", () 
   assert.equal(profile.default_model, profile.models[0].id);
   assert.equal(profile.models[0].stream, true);
   assert.equal(profile.models[0].api_key, "");
+});
+
+test("refreshing the public Codex catalog makes new presets selectable and preserves configured models", async (context) => {
+  const fetchCatalog = context.mock.method(globalThis, "fetch", async () => Response.json({ models: [
+    { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
+    { slug: "gpt-6.2-sol", display_name: "Duplicate", visibility: "list" },
+    { slug: "gpt-6-hidden", visibility: "hide" },
+    { slug: "other/domain", visibility: "list" },
+  ] }));
+  const presets = await refreshSubscriptionModelPresets();
+  assert.deepEqual(presets, [{ id: "chatgpt/gpt-6.2-sol", label: "GPT-6.2 Sol" }]);
+  assert.equal((fetchCatalog.mock.calls[0].arguments as unknown as [string, RequestInit])[1].credentials, "omit");
+  const profile = emptyProfile("subscription");
+  assert.ok(roleModelOptions("subscription", profile, presets).some(model => model.id === profile.default_model));
+  const edited = selectRoleModel(profile, "executor_model", presets[0].id, "subscription", presets);
+  assert.equal(edited.executor_model, "chatgpt/gpt-6.2-sol");
+  assert.equal(edited.default_model, profile.default_model);
 });
 
 test("renaming model preserves role references and inherited defaults", () => {
