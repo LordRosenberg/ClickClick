@@ -98,14 +98,26 @@
     },
     "826318552": {
       "name": "ClickClick-0.4.1-macos-aarch64.zip",
-      "downloads": 0
+      "downloads": 1
     },
     "826318596": {
       "name": "ClickClick-0.4.1-macos-x86_64.zip",
-      "downloads": 0
+      "downloads": 1
     },
     "826318593": {
       "name": "ClickClick-0.4.1-windows-x86_64.exe",
+      "downloads": 7
+    },
+    "827522613": {
+      "name": "ClickClick-0.4.2-macos-aarch64.zip",
+      "downloads": 0
+    },
+    "827522620": {
+      "name": "ClickClick-0.4.2-macos-x86_64.zip",
+      "downloads": 0
+    },
+    "827522707": {
+      "name": "ClickClick-0.4.2-windows-x86_64.exe",
       "downloads": 0
     }
   },
@@ -337,8 +349,8 @@
     },
     {
       "date": "2026-12-03",
-      "downloads": 55
+      "downloads": 64
     }
   ],
-  "sampled_at": "2026-12-03T08:42:34Z"
+  "sampled_at": "2026-12-03T14:21:19Z"
 }
