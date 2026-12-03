@@ -83,7 +83,7 @@ export function SetupView() {
     <p>{notice || t("正在连接本机设置…")}</p>
   </div>;
 
-  return <div className="settings-workspace mx-auto max-w-6xl pb-12">
+  return <div className="settings-workspace pb-12">
     <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div><p className="mb-2 text-xs font-medium tracking-[0.18em] text-neon">CLICKCLICK / {t("工作空间")}</p>
         <h1 className="text-3xl font-semibold tracking-tight">{t("设置")}</h1>

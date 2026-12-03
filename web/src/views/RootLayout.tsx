@@ -21,7 +21,7 @@ export function RootLayout() {
   return (
     <div className={cn("bg-bg-base text-text", workbench ? "flex h-dvh flex-col" : "min-h-screen")}>
       <header className="sticky top-0 z-20 shrink-0 border-b border-border bg-bg-base/80 backdrop-blur">
-        <div className={cn("mx-auto flex min-h-14 flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2", !workbench && "max-w-7xl")}>
+        <div className="flex min-h-14 flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
           <span className="flex items-center gap-2 font-mono text-sm font-semibold tracking-tight">
             <span className="inline-block h-2 w-2 animate-pulse-neon rounded-full bg-neon shadow-neon" />
             <span className="text-text">CLICK</span>
@@ -53,7 +53,7 @@ export function RootLayout() {
           </select>
         </div>
       </header>
-      <main className={workbench ? "flex min-h-0 min-w-0 flex-1 flex-col" : "mx-auto max-w-7xl px-4 py-6"}>
+      <main className={workbench ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 px-4 py-6"}>
         <DesktopUpdateNotice />
         {!workbench && <HumanInputInbox />}
         <Outlet />

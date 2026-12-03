@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowRight, Check, ChevronDown, CircleAlert, LoaderCircle, MessageCircle, Minus, Pause, Play, UserRound } from "lucide-react";
+import { ArrowDown, ArrowRight, Check, ChevronDown, CircleAlert, Clock3, LoaderCircle, MessageCircle, Minus, Pause, Play, UserRound, Wrench } from "lucide-react";
 import { Link } from "react-router-dom";
 import { HarnessInputTree } from "@/components/HarnessInputTree";
 import { WorkbenchRoleMessage } from "@/components/WorkbenchRoleMessage";
@@ -115,7 +115,11 @@ function ToolCallDetails({ taskId, tool, showStatus }: { taskId: string; tool: W
   });
   const fields = details.data && workbenchToolFields(details.data);
   return <div className="wb-tool-details">
-    <div className="wb-tool-details-name"><code>{tool.name}</code>{showStatus && <ToolStatus tool={tool} />}</div>
+    <div className="wb-tool-details-name">
+      <span className="wb-tool-details-label"><Wrench size={14} aria-hidden />{t("工具调用")}</span>
+      <code>{tool.name}</code>
+      {showStatus && <StepStatus state={toolStatus(tool)} />}
+    </div>
     {details.isPending && <p role="status">{t("正在加载工具记录")}</p>}
     {details.isError && <p role="alert">{t("无法加载工具记录")}</p>}
     {!details.isPending && !fields?.length && tool.feedback && <p>{tool.feedback}</p>}
@@ -123,22 +127,40 @@ function ToolCallDetails({ taskId, tool, showStatus }: { taskId: string; tool: W
   </div>;
 }
 
-function ToolStatus({ tool }: { tool: WorkbenchTool }) {
-  const running = tool.status === "started" || tool.status === "running";
-  const failed = !running && tool.status !== "succeeded" && tool.status !== "recorded";
-  const status = running ? "执行中" : failed ? "失败" : tool.status === "succeeded" ? "成功" : "已记录";
-  return <span className="wb-tool-status" data-failed={failed}>{t(status)}</span>;
+const stepStatuses = {
+  succeeded: { label: "成功", icon: Check },
+  failed: { label: "失败", icon: CircleAlert },
+  uncertain: { label: "结果待确认", icon: CircleAlert },
+  running: { label: "执行中", icon: Clock3 },
+  recorded: { label: "已记录", icon: Minus },
+} as const;
+
+function toolStatus(tool: WorkbenchTool): keyof typeof stepStatuses {
+  if (tool.status === "started" || tool.status === "running") return "running";
+  if (tool.status === "succeeded" || tool.status === "recorded") return tool.status;
+  return "failed";
+}
+
+function StepStatus({ state, id, receipt = false, duration }: {
+  state: keyof typeof stepStatuses; id?: string; receipt?: boolean; duration?: number;
+}) {
+  const { label, icon: Icon } = stepStatuses[state];
+  return <span id={id} className="wb-step-status" data-status={state}>
+    <Icon size={13} aria-hidden />
+    <span>{receipt && `${t("设备回执")} · `}{t(label)}</span>
+    {duration != null && <span className="wb-row-duration">{formatMs(duration)}</span>}
+  </span>;
 }
 
 function Plan({ reason, roadmap }: { reason?: string; roadmap: string[] }) {
   if (!reason && !roadmap.length) return null;
   return <article className="wb-plan">
     {reason && <div className="wb-plan-note">
-      <h3>{t("规划理由")}</h3>
+      <h4>{t("规划理由")}</h4>
       <p>{reason}</p>
     </div>}
     {roadmap.length > 0 && <div className="wb-plan-note">
-      <h3>{t("后续计划")}</h3>
+      <h4>{t("后续计划")}</h4>
       <ul>{roadmap.map((item, index) => <li key={index}>{item}</li>)}</ul>
     </div>}
   </article>;
@@ -196,10 +218,8 @@ function StepDetails({ taskId, exchanges, rows, tool, detail, showToolStatus = f
         <h3>{t("输出")}</h3>
         {response && <ModelArtifact taskId={taskId} reference={response} view="response" />}
         {progress && <Progress row={progress} />}
-        {call && <div className="wb-tool-output">
-          {detail}
-          <ToolCallDetails taskId={taskId} tool={call} showStatus={showToolStatus} />
-        </div>}
+        {call && detail}
+        {call && <ToolCallDetails taskId={taskId} tool={call} showStatus={showToolStatus} />}
       </section>}
       {request && <section className="wb-exchange-input">
         <h3>{t("输入")}</h3>
@@ -232,7 +252,7 @@ function ToolCallRow({ taskId, tool, exchange, rows, role, substep, substepKey, 
       <summary className="wb-feed-step" data-tool-name={tool.name} data-substep-key={substepKey} title={tool.name}>
         {substep && <span className="wb-step-number">{substep}</span>}
         <span className="wb-row-title">{workbenchToolHeadline(tool)}</span>
-        <ToolStatus tool={tool} />
+        <StepStatus state={toolStatus(tool)} />
         <ChevronDown className="wb-action-arrow" size={15} aria-hidden />
       </summary>
       {open && <StepDetails taskId={taskId} exchanges={[exchange]} rows={rows} tool={tool} />}
@@ -245,6 +265,7 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
   selectedToolKey?: string; onCloseSubstep: () => void; rows: Map<string, FeedRow>; activeRoundId?: string;
   onStep: (key: string, button: HTMLButtonElement) => void; detail?: ReactNode; preview?: ReactNode;
 }) {
+  const statusId = useId();
   const executor = row.kind === "role" ? row.call.executor : undefined;
   const action = row.kind === "role" ? row.action : undefined;
   const result = executor?.dispatched_action || executor?.action ? executor.action_result : undefined;
@@ -253,9 +274,8 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
   const uncertain = effect === "unknown" || effect === "timeout";
   const statusKey = result?.success === false || effect === "failed" || effect === "suppressed" ? "failed"
     : result?.success === true ? "succeeded" : action?.status ?? "recorded";
-  const StatusIcon = statusKey === "failed" || uncertain ? CircleAlert : statusKey === "succeeded" ? Check : Minus;
-  const status = t(uncertain ? "结果待确认" : { succeeded: "成功", failed: "失败", running: "执行中", recorded: "已记录" }[statusKey]);
   const hasReceipt = Boolean(result || action?.name);
+  const status = hasReceipt ? (uncertain ? "uncertain" : statusKey) : tool && toolStatus(tool);
   const type = tool ? toolTypeLabel(tool, executor?.decision) : row.kind === "question" ? t("向你提问") : undefined;
   const exchanges = workbenchExchanges(row.rounds, row.tools);
   const toolRows = workbenchStepToolRows(row, exchanges);
@@ -268,15 +288,12 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
     <button type="button" className="wb-feed-step" aria-expanded={summarySelected} data-step-key={row.key} data-tool-name={tool?.name}
       data-substep-key={substep ? key : undefined}
       aria-label={`${t("第 {value0} 步", { value0: substep ?? row.number })} · ${caption} · ${title || tool?.name || t("未记录模型文本")}`}
+      aria-describedby={status ? statusId : undefined}
       onClick={event => onStep(row.key, event.currentTarget)}>
       <span className="wb-step-number" aria-hidden="true">{substep ?? row.number}</span>
       {row.kind === "question" && <MessageCircle size={14} aria-hidden />}
       {title || !tool ? <span className="wb-row-title" title={title}>{title || t("未记录模型文本")}</span> : <code>{tool.name}</code>}
-      {hasReceipt && <span data-status={uncertain ? "uncertain" : statusKey} className="wb-row-status">
-        <StatusIcon size={14} aria-hidden /><span>{t("设备回执")} · {status}</span>
-        {action?.duration != null && <span className="wb-row-duration">{formatMs(action.duration)}</span>}
-      </span>}
-      {tool && !hasReceipt && <ToolStatus tool={tool} />}
+      {status && <StepStatus id={statusId} state={status} receipt={hasReceipt} duration={hasReceipt ? action?.duration : undefined} />}
       <ChevronDown className="wb-action-arrow" size={15} aria-hidden />
     </button>
     {preview}

@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Timeline } from "@/components/Timeline";
 import { TraceStream } from "@/components/TraceStream";
 import { StepInspector } from "@/components/StepInspector";
-import { scriptMessages, scriptVerificationMessages } from "@/components/WorkbenchScriptPanel";
+import { scriptFailureMessages, scriptMessages, scriptVerificationMessages } from "@/components/WorkbenchScriptPanel";
 import { TaskHeader } from "@/components/TaskHeader";
 import { ObservationPanel } from "@/components/ObservationPanel";
 import { resolveObservationImage } from "@/lib/observationImage";
@@ -303,10 +303,13 @@ export function TaskDetailView() {
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border px-3 py-2 text-xs">
           <span className="text-text-mute" role="status">
             {t(script.isError ? "无法读取录制脚本状态" : script.data
-              ? scriptVerificationMessages[script.data.verification_status ?? ""] ?? scriptMessages[script.data.status]
+              ? scriptVerificationMessages[script.data.verification_status ?? ""]
+                ?? scriptFailureMessages[script.data.reason ?? ""] ?? scriptMessages[script.data.status]
               : script.isPending ? "正在读取录制脚本状态…" : "此任务暂无脚本草稿")}
             {script.data?.reason && (script.data.status === "blocked" || script.data.status === "error") && (
-              <span className="ml-2 font-mono">{script.data.reason}</span>
+              <span className="ml-2">{script.data.review?.reason ?? (script.data.reason === "script_reviewer_rejected"
+                ? t("这条历史记录未保存具体审查理由。")
+                : scriptFailureMessages[script.data.reason] ? null : script.data.reason)}</span>
             )}
           </span>
           {script.data?.bundle_ref && (
