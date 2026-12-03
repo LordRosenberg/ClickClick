@@ -407,6 +407,14 @@ async def test_session_projects_safe_attempt_scoped_stream_events(
 
     async def fake_complete(model, messages, **kwargs):
         del model, messages
+        preview = kwargs["stream_tool_preview"]
+        assert preview("type_text", '{"text":"private"}') == ""
+        assert preview("submit_executor_step", '{"action":{"text":"private"}') == ""
+        partial = preview("submit_executor_step", '{"summary":"Result is')
+        assert partial == "Result is"
+        await kwargs["stream_sink"]({
+            "attempt": 2, "sequence": 6, "status": "streaming", "tool_preview": partial,
+        })
         await kwargs["stream_sink"]({
             "attempt": 2, "sequence": 7, "status": "streaming",
             "text": "latest output", "summary": "private detail",
@@ -427,7 +435,9 @@ async def test_session_projects_safe_attempt_scoped_stream_events(
         [{"role": "user", "content": "OBS"}],
         event_sink=lambda kind, payload: events.append((kind, payload)),
     )
-    live = next(payload for kind, payload in events if kind == "agent_llm_stream")
+    partial, live = [payload for kind, payload in events if kind == "agent_llm_stream"]
+    assert partial["progress_text"] == "Result is"
+    assert "tool_preview" not in partial
     assert live["attempt"] == 2
     assert live["sequence"] == 7
     assert live["text"] == "latest output"

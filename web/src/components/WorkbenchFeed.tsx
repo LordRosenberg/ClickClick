@@ -160,11 +160,17 @@ function Question({ row, promptInSummary }: {
   </article>;
 }
 
-function Progress({ row, active }: { row: ThinkingRow; active: boolean }) {
-  if (active) return <div className="wb-model-pending" role="status">
-    <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden />
-    <span>{row.text || t("正在等待模型输出")}</span>
+function LiveModelOutput({ row }: { row: ThinkingRow }) {
+  return <div className="wb-model-pending" data-live-round={row.id}>
+    <div className="wb-model-output-status" role="status">
+      <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden />
+      {t(row.phase === "retrying" ? "等待模型重试" : row.text ? "正在生成" : "正在等待模型输出")}
+    </div>
+    {row.text && <p className="wb-model-output-text">{row.text}</p>}
   </div>;
+}
+
+function Progress({ row }: { row: ThinkingRow }) {
   return <details className="wb-disclosure wb-progress">
     <summary><ChevronDown size={14} aria-hidden />{t("模型进展")}</summary>
     <p>{row.text}</p>
@@ -189,7 +195,7 @@ function StepDetails({ taskId, exchanges, rows, tool, detail, showToolStatus = f
       {(response || progress || call) && <section className="wb-exchange-output">
         <h3>{t("输出")}</h3>
         {response && <ModelArtifact taskId={taskId} reference={response} view="response" />}
-        {progress && <Progress row={progress} active={false} />}
+        {progress && <Progress row={progress} />}
         {call && <div className="wb-tool-output">
           {detail}
           <ToolCallDetails taskId={taskId} tool={call} showStatus={showToolStatus} />
@@ -257,6 +263,7 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
   const caption = type ? `${role} · ${type}` : role;
   const active = activeRoundId && row.rounds.some(round => `round:${round.round_id}` === activeRoundId)
     ? rows.get(activeRoundId) : undefined;
+  const liveRound = active?.kind === "thinking" ? active : undefined;
   const summaryRow = (key: string, substep?: string) => <WorkbenchRoleMessage key={key} role={role} caption={caption}>
     <button type="button" className="wb-feed-step" aria-expanded={summarySelected} data-step-key={row.key} data-tool-name={tool?.name}
       data-substep-key={substep ? key : undefined}
@@ -277,7 +284,7 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
   </WorkbenchRoleMessage>;
   return <div className="wb-step-item">
     <div className="wb-step-calls">
-      {!tool && summaryRow(row.key)}
+      {!tool && (liveRound && !title ? <WorkbenchRoleMessage role={role}><LiveModelOutput row={liveRound} /></WorkbenchRoleMessage> : summaryRow(row.key))}
       {toolRows.map(({ call, exchange, key, substep }) => {
         if (call === tool) return summaryRow(key, substep);
         return <ToolCallRow key={key} taskId={taskId} tool={call} exchange={exchange} rows={rows}
@@ -285,7 +292,7 @@ function StepRow({ taskId, row, title, tool, selected, selectedToolKey, onStep, 
           selected={selected && selectedToolKey === key} onClose={onCloseSubstep} />;
       })}
     </div>
-    {active?.kind === "thinking" && active.phase !== "finished" && <Progress row={active} active />}
+    {liveRound && (tool || title) && <WorkbenchRoleMessage role={role}><LiveModelOutput row={liveRound} /></WorkbenchRoleMessage>}
   </div>;
 }
 
@@ -322,8 +329,8 @@ export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, o
     ({ kind: "adjustment" as const, id: `instruction:${adjustment.revision}`, ts: adjustment.created_at, adjustment }))]
     .sort((a, b) => eventTime(a) - eventTime(b));
   const live = task.status === "running" || task.status === "pausing";
-  const last = ordered.at(-1);
-  const activeRoundId = live && last?.kind === "thinking" ? last.id : undefined;
+  const lastRound = [...ordered].reverse().find(row => row.kind === "thinking");
+  const activeRoundId = live && lastRound?.phase !== "finished" ? lastRound?.id : undefined;
   const latestQuestion = renderQuestion ? [...steps].reverse().find(step =>
     step.kind === "question" && step.question.status === "running") : undefined;
   const chosenStep = steps.find(step => step.key === selectedStep);
@@ -373,7 +380,7 @@ export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, o
   for (const row of ordered) {
     if (row.kind === "action" || row.kind === "tool") continue;
     if (row.kind === "thinking" && (displayedRounds.has(row.id) ||
-      (!row.text && !(row.id === activeRoundId && row.phase !== "finished")))) continue;
+      (!row.text && row.id !== activeRoundId))) continue;
     if (row.kind === "lifecycle" && !lifecycleLabels[row.event]) continue;
     messages.push(row);
   }
@@ -399,7 +406,10 @@ export function WorkbenchFeed({ task, steps, rows, connection, renderQuestion, o
             case "human":
               return <UserMessage key={row.id}>{row.answers?.length ? row.answers.join("\n") : t(outcomes[row.outcome] || "已收到用户回复")}</UserMessage>;
             case "thinking":
-              return <Progress key={row.id} row={row} active={live && row === last && row.phase !== "finished"} />;
+              return row.id === activeRoundId ? <WorkbenchRoleMessage key={row.id}
+                role={workbenchRoles[row.role as keyof typeof workbenchRoles] ?? "ClickClick"}>
+                <LiveModelOutput row={row} />
+              </WorkbenchRoleMessage> : <Progress key={row.id} row={row} />;
             case "lifecycle": {
               const Icon = row.event === "operator_resume_requested" ? Play : Pause;
               return <div key={row.id} className="wb-event-label"><Icon size={14} aria-hidden />{t(lifecycleLabels[row.event])}</div>;

@@ -222,6 +222,33 @@ def test_restart_pending_answer_and_timeout(broker):
         reopened.close()
 
 
+@pytest.mark.parametrize("script_replay", [False, True])
+def test_resume_checks_the_original_deadline_only_for_ordinary_human_input(broker, monkeypatch, script_replay):
+    value, task_id = broker
+    now = time.time()
+    monkeypatch.setattr("shared.hitl.time.time", lambda: now)
+    task = value.db.get_task(task_id)
+    task_deadline = now + 15
+    task.state.revisable.limits.deadline_at = task_deadline
+    value.db.update_task(task_id, state=task.state)
+    checkpoint = {"script_replay": True, "step_id": "submit"} if script_replay else {}
+    original = value.begin(task_id, question(purpose="confirmation"), checkpoint, role="executor",
+                           invocation_id="inv", call_id="call")
+    assert value.pause_pending(task_id)
+
+    now += 20
+    assert value.resume_paused(task_id)
+    restored = value.current(task_id)
+    if script_replay:
+        assert restored["deadline_at"] == original["deadline_at"] + 20
+        assert not value.reconcile(task_id)
+        assert value.current(task_id)["status"] == "pending"
+    else:
+        assert restored["deadline_at"] == task_deadline
+        assert value.reconcile(task_id)
+        assert value.current(task_id)["outcome"] == "timeout"
+
+
 def test_cancel_never_resumes(broker):
     value, task_id = broker
     item = begin(value, task_id)

@@ -148,6 +148,8 @@ def workbench_event(event: dict) -> dict | None:
     if kind in ROUND_EVENTS:
         keys = ("round_id", "role", "attempt", "sequence", "model", "tool_call_count", "latency_ms")
         projected = {key: payload[key] for key in keys if key in payload}
+        if kind == "agent_llm_stream" and payload.get("status") in ("started", "streaming", "completed", "failed"):
+            projected["status"] = payload["status"]
         if progress := _text(payload.get("progress_text"), 4000):
             projected["progress_text"] = progress
         usage = payload.get("usage")

@@ -5,7 +5,7 @@ import { roundsForCall } from "./expandRoleCalls.ts";
 type DatedRow = { id: string; ts: number; step?: number };
 export type ThinkingRow = DatedRow & {
   kind: "thinking"; role: string; text: string; model: string;
-  phase: "started" | "streaming" | "finished"; attempt: number; sequence: number; toolCount: number; latency: number;
+  phase: "started" | "streaming" | "retrying" | "finished"; attempt: number; sequence: number; toolCount: number; latency: number;
   usage?: { input: number | null; output: number | null; cached: number | null };
 };
 export type ToolRow = DatedRow & {
@@ -213,14 +213,14 @@ export function mergeWorkbenchEvents(previous: Map<string, FeedRow>, events: Tra
       if (!round) continue;
       const id = `round:${round}`;
       const before = rows.get(id) as ThinkingRow | undefined;
-      const phase = event.kind === "agent_llm_round_started" ? "started" :
-        event.kind === "agent_llm_round_finished" ? "finished" : "streaming";
+      const phase = event.kind === "agent_llm_round_finished" ? "finished" :
+        p.status === "failed" ? "retrying" :
+        event.kind === "agent_llm_round_started" || p.status === "started" ? "started" : "streaming";
       const attempt = number(p.attempt);
       const sequence = number(p.sequence);
-      if (before && (phase === "started" || (phase === "streaming" &&
-        (before.phase === "finished" || attempt < before.attempt ||
-          (attempt === before.attempt && sequence <= before.sequence))))) {
-        if (ts < before.ts && phase === "started") rows.set(id, { ...before, ts });
+      if (before && phase !== "finished" && (before.phase === "finished" || attempt < before.attempt ||
+        (attempt === before.attempt && (before.phase === "retrying" || (phase !== "retrying" && sequence <= before.sequence))))) {
+        if (ts < before.ts && event.kind === "agent_llm_round_started") rows.set(id, { ...before, ts });
         continue;
       }
       const sameAttempt = !before || !attempt || attempt === before.attempt;
@@ -229,7 +229,7 @@ export function mergeWorkbenchEvents(previous: Map<string, FeedRow>, events: Tra
         id, kind: "thinking", ts: Math.min(before?.ts ?? ts, ts), phase, attempt, sequence,
         step: event.step_seq ?? before?.step,
         role: text(p.role) || before?.role || "",
-        text: text(p.progress_text).trim() || (sameAttempt ? before?.text : "") || "",
+        text: phase === "retrying" ? "" : text(p.progress_text).trim() || (sameAttempt ? before?.text : "") || "",
         model: text(p.model) || before?.model || "",
         toolCount: number(p.tool_call_count) || (sameAttempt ? before?.toolCount : 0) || 0,
         latency: number(p.latency_ms) || before?.latency || 0,

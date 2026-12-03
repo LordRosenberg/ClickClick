@@ -116,6 +116,57 @@ async def test_detail_keeps_legacy_api_and_blocks_unconfigured_fixture(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_original_device_learning_can_stop_without_a_regression_fixture(monkeypatch, tmp_path):
+    app, task_id = learning_app(monkeypatch, tmp_path, configured=False)
+    orch = app.state.orchestrator
+    reached, resume = asyncio.Event(), asyncio.Event()
+    lock = orch.driver_pool.lock_for("fixture")
+    cleanup = []
+
+    class Backend:
+        def __init__(self, task, *, driver, db, artifacts, library, settings, cancelled):
+            from agent.revisable.store import TaskStore
+
+            assert task.device_serial == "fixture"
+            assert driver is orch.driver_pool.get(task.device_serial)
+            self.library = library
+            self.source_store = TaskStore(db, artifacts, task.id)
+
+        async def release_device(self):
+            assert lock.locked()
+            cleanup.append("released")
+
+        def close(self):
+            cleanup.append("closed")
+
+    async def learn(task, *, budget, manual, **kwargs):
+        assert manual and lock.locked()
+        reached.set()
+        await resume.wait()
+        budget.check()
+        pytest.fail("cancelled learning must stop before the next operation")
+
+    monkeypatch.setattr("agent.skills.exploration.ExplorationBackend", Backend)
+    monkeypatch.setattr("agent.skills.learning.run_task_learning", learn)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            root = f"/api/tasks/{task_id}"
+            handle = asyncio.create_task(client.post(root + "/learn", json={**CONSENT, "run_regression": False}))
+            try:
+                await asyncio.wait_for(reached.wait(), 3)
+                assert (await client.post(root + "/cancel")).json()["cancel_requested"]
+            finally:
+                resume.set()
+                response = await asyncio.wait_for(handle, 3)
+            assert response.status_code == 200
+            assert response.json()["reason"] == "learning_cancelled"
+            assert cleanup == ["released", "closed"] and not lock.locked()
+            assert app.state.db.get_task(task_id).status == TaskStatus.SUCCEEDED
+    finally:
+        app.state.db.close()
+
+
+@pytest.mark.asyncio
 async def test_console_cancellation_does_not_cancel_source_task(monkeypatch, tmp_path):
     app, task_id = learning_app(monkeypatch, tmp_path)
     jobs = app.state.skill_loop_jobs

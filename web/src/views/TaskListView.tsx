@@ -515,7 +515,7 @@ function SubmitForm() {
 function TaskList({ status }: { status?: "failed" }) {
   useLocale();
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<10 | 20>(10);
+  const [pageSize, setPageSize] = useState<10 | 20>(20);
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ["tasks", "page", status ?? "all", page, pageSize],
     queryFn: () => getTaskPage(page, pageSize, status),

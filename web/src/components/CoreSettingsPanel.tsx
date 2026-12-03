@@ -6,7 +6,8 @@ import { JevSettingsPanel } from "@/components/JevSettingsPanel";
 import { ChatGPTLoginCard } from "@/components/ChatGPTLoginCard";
 import { getLearningPreferences, updateLearningPreferences } from "@/api/client";
 import type { LearningPreferences } from "@/api/client";
-import { emptyModel, emptyProfile, renameModel, settingsPayload, modelPresets, roleModelOptions, resolvedRoleModel, selectRoleModel, selectCustomRoleModel, ROLE_LABELS } from "@/lib/console-settings";
+import { emptyModel, emptyProfile, renameModel, settingsPayload, modelPresets, roleModelOptions, resolvedRoleModel,
+  selectRoleModel, selectCustomRoleModel, ROLE_LABELS } from "@/lib/console-settings";
 import type { Mode, ModelSettings, Profile, Role, RuntimeSettings, SettingsSummary, SetupRequest, JevSettings } from "@/lib/console-settings";
 import { KeyRound, UserRound, Check, Save } from "lucide-react";
 
@@ -36,25 +37,23 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
   const [busy, setBusy] = useState(false);
   const [customModels, setCustomModels] = useState<Set<number>>(new Set());
   const [customRoleNames, setCustomRoleNames] = useState<Partial<Record<Role, string>>>({});
-  const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({});
-  const [expandedParameters, setExpandedParameters] = useState<Record<string, boolean>>({});
-  const modelCards = useRef(new Map<string, HTMLDetailsElement>());
+  const [editingModelIndex, setEditingModelIndex] = useState<number>();
+  const modelPicker = useRef<HTMLSelectElement>(null);
   const savedProfile = profiles[mode] ?? emptyProfile(mode);
   const profile = savedProfile.models.length ? savedProfile : emptyProfile(mode);
+  const defaultIndex = Math.max(0, profile.models.findIndex(item => item.id === profile.default_model));
+  const index = editingModelIndex != null && editingModelIndex < profile.models.length ? editingModelIndex : defaultIndex;
+  const model = profile.models[index];
   const presets = modelPresets(mode);
   const roleOptions = roleModelOptions(mode, profile);
   const modelName = (id: string) => presets.find(preset => preset.id === id)?.label ?? (id || t("自定义模型"));
   const modelUsers = (id: string) => (Object.keys(ROLE_LABELS) as Role[])
     .filter(role => role !== "default_model" && resolvedRoleModel(profile, role) === id)
     .map(role => t(ROLE_LABELS[role]));
-  function editModelParameters(id: string) {
-    setExpandedModels(previous => ({ ...previous, [id]: true }));
-    setExpandedParameters(previous => ({ ...previous, [id]: true }));
-    requestAnimationFrame(() => {
-      const card = modelCards.current.get(id);
-      card?.scrollIntoView({ block: "start", behavior: "smooth" });
-      card?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
-    });
+  function editModelParameters(id: string, models = profile.models) {
+    const position = models.findIndex(item => item.id === id);
+    if (position !== -1) setEditingModelIndex(position);
+    modelPicker.current?.focus();
   }
 
   const load = async () => {
@@ -79,6 +78,9 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
   }, [request]);
 
   const changeProfile = (value: Profile) => setProfiles(previous => ({ ...previous, [mode]: value }));
+  function renameEditingModel(id: string) {
+    changeProfile(renameModel(profile, index, id));
+  }
   const updateModel = (index: number, values: Partial<ModelSettings>) => changeProfile({ ...profile,
     models: profile.models.map((model, i) => i === index ? { ...model, ...values } : model) });
   async function save() {
@@ -103,8 +105,8 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
     const clearCustomName = () => setCustomRoleNames(previous => {
       const next = { ...previous }; delete next[role]; return next;
     });
-    return <div key={role} className="rounded-xl border border-border bg-bg-base/30 p-4">
-      <label className="block text-sm">{t(label)}<select className={input} value={customName !== undefined ? "__custom__" : profile[role]} onChange={e => {
+    return <div key={role} className="min-w-0 space-y-2">
+      <label className="block text-sm font-medium">{t(label)}<select className={input} value={customName !== undefined ? "__custom__" : profile[role]} onChange={e => {
         if (e.target.value === "__custom__") {
           setCustomRoleNames(previous => ({ ...previous, [role]: "" }));
         } else {
@@ -126,16 +128,16 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
             try {
               const next = selectCustomRoleModel(profile, role, customName, mode);
               changeProfile(next); clearCustomName(); setNotice("");
-              editModelParameters(next[role]);
+              editModelParameters(next[role], next.models);
             } catch (error) { setNotice(error instanceof Error ? t(error.message) : t("未能保存设置")); }
           }}>{t("使用此模型")}</button>
           <button type="button" className={button} onClick={clearCustomName}>{t("取消")}</button>
         </div>
       </div>}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-text-mute">{selectedModel ? t("{value0} · {value1}", { value0: modelName(id), value1: selectedModel.reasoning_supported ? t("思考强度：{value0}", { value0: selectedModel.reasoning_effort || t("服务默认") }) : t("未设置思考强度") }) : t("请先选择模型")}</p>
-        <button type="button" className="text-xs text-neon underline underline-offset-4 disabled:opacity-40" aria-label={t("{value0}：编辑所选模型参数", { value0: t(label) })} disabled={!selectedModel} onClick={() => editModelParameters(id)}>{t("编辑所选模型参数")}</button>
-      </div>
+      {selectedModel && profile[role] && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p className="text-xs text-text-mute">{selectedModel.reasoning_supported ? t("思考强度：{value0}", { value0: selectedModel.reasoning_effort || t("服务默认") }) : t("未设置思考强度")}</p>
+        <button type="button" className="text-xs text-neon hover:underline" aria-label={t("{value0}：编辑所选模型参数", { value0: t(label) })} onClick={() => editModelParameters(id)}>{t("编辑参数")}</button>
+      </div>}
     </div>;
   }
 
@@ -146,93 +148,110 @@ export function CoreSettingsPanel({ request, section = "models" }: { request: Se
     <fieldset disabled={busy || !runtime} className="space-y-4 disabled:opacity-60">
       <div hidden={section !== "models"} className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2">{(["subscription", "api"] as Mode[]).map(value => <label key={value} className={`relative flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${mode === value ? "border-neon/50 bg-neon/[0.06]" : "border-border bg-bg-base/40 hover:border-border-hi"}`}>
-        <input className="sr-only" type="radio" name="model-mode" checked={mode === value} onChange={() => { setMode(value); setCustomModels(new Set()); setCustomRoleNames({}); setNotice(""); }} />
+        <input className="sr-only" type="radio" name="model-mode" checked={mode === value} onChange={() => { setMode(value); setEditingModelIndex(undefined); setCustomModels(new Set()); setCustomRoleNames({}); setNotice(""); }} />
         {value === "api" ? <KeyRound size={19} className="mt-0.5 text-text-mute" /> : <UserRound size={19} className="mt-0.5 text-text-mute" />}
         <span className="pr-4"><span className="block text-sm font-medium">{value === "api" ? t("配置 API") : t("Codex / ChatGPT 订阅")}</span><span className="mt-1.5 block text-xs text-text-mute">{t(value === "api" ? "使用自己的模型服务与 API Key" : "用现有账号登录并授权")}</span></span>
         {mode === value && <Check size={15} className="absolute right-3 top-4 text-neon" />}
       </label>)}</div>
       <p className="text-sm text-text-mute">{t("切换后点击保存才会生效，两种方式的配置会分别保留。模型需支持图片与工具调用。")}</p>
     {mode === "subscription" && <ChatGPTLoginCard request={request} beforeLogin={save} disabled={busy || !runtime || !profile.default_model} />}
-      <p className="text-xs leading-6 text-text-mute">{t("模型的可用性取决于你的账号或 API 服务。")}</p>
-      <details open><summary className="cursor-pointer text-sm font-semibold">{t("1. 选择模型")}</summary>
-        <div className="mt-3">{roleCard("default_model", ROLE_LABELS.default_model)}</div>
-        <details className="mt-4"><summary className="text-xs text-text-mute">{t("为不同角色选择模型（可选）")}</summary>
-          <p className="mt-3 text-xs leading-6 text-text-mute">{t("默认共用同一模型。需要时可为规划、执行和 Skill 学习分别选择，参数在下方按模型配置。")}</p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">{(Object.entries(ROLE_LABELS) as Array<[Role, string]>).filter(([role]) => role !== "default_model").map(([role, label]) => roleCard(role, label))}</div>
-        </details>
-      </details>
-      <div className="border-t border-border pt-4">
-        <h3 className="text-sm font-semibold">{t("2. 配置模型参数")}</h3>
-        <p className="mt-2 text-xs text-text-mute">{t("在上方选好模型后，在这里设置 API 连接、思考强度等参数。同一模型的配置由使用它的角色共用。")}</p>
+      <div className="grid items-start gap-6 border-t border-border pt-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <section className="min-w-0 space-y-5 rounded-xl border border-border bg-bg-base/30 p-4 sm:p-5">
+          <h3 className="text-base font-semibold">{t("模型选择")}</h3>
+          {roleCard("default_model", ROLE_LABELS.default_model)}
+          <div className="space-y-3 border-t border-border pt-4">
+            <h4 className="text-sm font-medium">{t("为不同角色选择模型（可选）")}</h4>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {roleCard("manager_model", ROLE_LABELS.manager_model)}
+              {roleCard("executor_model", ROLE_LABELS.executor_model)}
+              {roleCard("skill_learner_model", ROLE_LABELS.skill_learner_model)}
+              {roleCard("skill_reviewer_model", ROLE_LABELS.skill_reviewer_model)}
+            </div>
+          </div>
+          <dl className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-border pt-4 text-sm">
+            <dt className="font-medium">{t("脚本生成器")}</dt>
+            <dd className="break-words text-text-mute">
+              {modelName(resolvedRoleModel(profile, "skill_learner_model"))} · {t("跟随 Skill Learner")}
+            </dd>
+          </dl>
+        </section>
+        <section className="min-w-0 space-y-4 rounded-xl border border-border bg-bg-base/30 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">{t("模型参数")}</h3>
+            <button className={button + " !px-3 !py-1.5 !text-xs"} type="button" onClick={() => {
+              const models = profile.models.some(item => item.id === "") ? profile.models : [...profile.models, emptyModel()];
+              if (models !== profile.models) changeProfile({ ...profile, models });
+              editModelParameters("", models);
+            }}>{t("添加自定义模型")}</button>
+          </div>
+          <label className="block text-sm font-medium">{t("要配置的模型")}
+            <select ref={modelPicker} className={input} value={index} onChange={e => setEditingModelIndex(Number(e.target.value))}>
+              {profile.models.map((item, i) => <option key={i} value={i}>
+                {modelName(item.id)}{item.id && profile.default_model === item.id ? " · " + t("默认") : ""}
+              </option>)}
+            </select>
+          </label>
+          <p className="text-xs text-text-mute">{t("使用此配置的角色：")}{modelUsers(model.id).join(t("、")) || t("暂未分配")}</p>
+          {(customModels.has(index) || !presets.some(preset => preset.id === model.id)) &&
+            <label className="block text-sm">{t("模型 ID")}<input className={input} value={model.id}
+              placeholder={mode === "api" ? t("例如 openai/gpt-4.1") : t("例如 chatgpt/gpt-5.6-sol，以账号实际可用模型为准")}
+              onChange={e => renameEditingModel(e.target.value)} /></label>}
+          {mode === "api" && <fieldset className="space-y-3 border-t border-border pt-3">
+            <legend className="px-2 text-sm font-medium">{t("此模型的 API 连接配置")}</legend>
+            <label className="block text-sm">{t("API 地址")}<input className={input} placeholder="https://api.openai.com/v1" value={model.base_url}
+              onChange={e => updateModel(index, { base_url: e.target.value, credentials_from: undefined })} /></label>
+            <label className="block text-sm">API Key{model.api_key_configured ? t("（已保存，留空保留）") : ""}<input className={input}
+              type="password" autoComplete="off" value={model.api_key ?? ""} onChange={e => updateModel(index, { api_key: e.target.value })} /></label>
+          </fieldset>}
+          <div className="space-y-3 border-t border-border pt-4">
+            <label className="block text-sm"><input type="checkbox" checked={model.stream} onChange={e => updateModel(index, { stream: e.target.checked })} /> {t("流式响应")}</label>
+            <label className="block text-sm"><input type="checkbox" checked={model.reasoning_supported} onChange={e => updateModel(index, { reasoning_supported: e.target.checked })} /> {t("发送 reasoning 参数（模型需支持）")}</label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm">{t("推理强度")}<select disabled={!model.reasoning_supported} className={input} value={model.reasoning_effort} onChange={e => updateModel(index, { reasoning_effort: e.target.value })}>
+                {["", "minimal", "low", "medium", "high", "xhigh"].map(v => <option key={v} value={v}>{v || t("服务默认")}</option>)}</select></label>
+              <label className="text-sm">{t("推理摘要")}<select disabled={!model.reasoning_supported} className={input} value={model.reasoning_summary} onChange={e => updateModel(index, { reasoning_summary: e.target.value })}>
+                {["", "auto", "concise", "detailed"].map(v => <option key={v} value={v}>{v || t("服务默认")}</option>)}</select></label>
+            </div>
+          </div>
+          <details key={index} className="border-t border-border pt-3">
+            <summary className="text-sm font-medium">{t("高级参数")}</summary>
+            <div className="mt-3 space-y-4">
+              <label className="block text-sm">{t("更换模型或自定义 ID")}<select className={input}
+                value={!customModels.has(index) && presets.some(preset => preset.id === model.id) ? model.id : "custom"}
+                onChange={e => {
+                  if (e.target.value === "custom") setCustomModels(previous => new Set([...previous, index]));
+                  else {
+                    setCustomModels(previous => { const next = new Set(previous); next.delete(index); return next; });
+                    renameEditingModel(e.target.value);
+                  }
+                }}>
+                {presets.map(preset => <option key={preset.id} value={preset.id}
+                  disabled={profile.models.some((other, i) => i !== index && other.id === preset.id)}>{preset.label}</option>)}
+                <option value="custom">{t("自定义模型")}</option>
+              </select></label>
+              {mode === "api" && <label className="block text-sm">{t("HTTP User-Agent（可选，留空使用默认值）")}<input className={input}
+                value={model.user_agent} onChange={e => updateModel(index, { user_agent: e.target.value })} /></label>}
+              <div className="grid gap-3 sm:grid-cols-2">{([
+                ["history_tokens", t("模型历史长度（tokens）")], ["max_input_tokens", t("最大输入长度（tokens）")],
+                ...(mode === "api" ? [["max_tokens", t("最大输出长度（tokens）")]] : []),
+              ] as Array<["history_tokens" | "max_input_tokens" | "max_tokens", string]>).map(([key, label]) => <label key={key} className="text-sm">{t(label)}<input className={input} type="number" min={1} max={1000000}
+                placeholder={t("留空使用默认")} value={model[key] ?? ""} onChange={e => updateModel(index, { [key]: e.target.value === "" ? null : Number(e.target.value) })} /></label>)}</div>
+              <label className="block text-sm">{t("工具调用策略")}<select className={input} value={model.tool_choice} onChange={e => updateModel(index, { tool_choice: e.target.value as "required" | "auto" })}>
+                <option value="required">{t("required（推荐）")}</option><option value="auto">{t("auto（模型兼容选项）")}</option></select></label>
+              <label className="block text-sm">{t("显式声明支持的参数（可选，逗号分隔）")}<input className={input} value={model.allowed_openai_params.join(",")}
+                onChange={e => updateModel(index, { allowed_openai_params: e.target.value.split(",").map(v => v.trim()).filter(Boolean) })} /></label>
+              {mode === "api" && <label className="block text-sm">{t("服务商 thinking 等额外请求参数（JSON 对象）")}<textarea className={input} rows={3} value={model.extra_body ?? ""}
+                onChange={e => updateModel(index, { extra_body: e.target.value || null })} placeholder={model.extra_body_configured ? t("已保存，留空保留；输入 {} 清除。内容不回显。") : t("按服务商文档填写；留空不发送额外参数")} />
+                <span className="text-text-mute">{t("不同服务的 thinking 格式不同。请按实际服务文档配置，勿在此放任务指令。")}</span></label>}
+              {profile.models.length > 1 && <button className={button} type="button" disabled={Boolean(model.id) && (Object.keys(ROLE_LABELS) as Role[]).some(role => profile[role] === model.id)} onClick={() => {
+                changeProfile({ ...profile, models: profile.models.filter((_, i) => i !== index) });
+                setEditingModelIndex(undefined);
+                setCustomModels(previous => new Set([...previous].filter(i => i !== index).map(i => i > index ? i - 1 : i)));
+              }}>{t("移除模型（先解除角色选择）")}</button>}
+            </div>
+          </details>
+        </section>
       </div>
-      {profile.models.map((model, index) => <details key={index}
-        ref={card => { if (card) modelCards.current.set(model.id, card); else modelCards.current.delete(model.id); }}
-        open={expandedModels[model.id] ?? index === 0}
-        onToggle={e => { const open = e.currentTarget.open;
-          setExpandedModels(previous => previous[model.id] === open ? previous : { ...previous, [model.id]: open }); }}
-        className="scroll-mt-20 rounded-xl border border-border bg-bg-base/40 p-5">
-        <summary className="cursor-pointer text-sm font-semibold">{modelName(model.id)} {t("· 模型配置")}{profile.default_model === model.id && <span className="ml-2 rounded bg-neon/10 px-2 py-0.5 text-xs font-normal text-neon">{t("默认")}</span>}
-        </summary>
-        <div className="mt-3 space-y-3">
-        <p className="text-xs text-text-mute">{t("使用此配置的角色：")}{modelUsers(model.id).join(t("、")) || t("暂未分配")}{t("。选择同一模型的角色共用以下参数。")}</p>
-        <details open={!model.id || customModels.has(index)}>
-          <summary className="cursor-pointer text-xs text-text-mute">{t("更换模型或自定义 ID")}</summary>
-          <div className="mt-3 space-y-3">
-        <label className="block text-sm">{t("模型")}<select className={input}
-          value={!customModels.has(index) && presets.some(preset => preset.id === model.id) ? model.id : "custom"}
-          onChange={e => {
-            if (e.target.value === "custom") setCustomModels(previous => new Set([...previous, index]));
-            else { setCustomModels(previous => { const next = new Set(previous); next.delete(index); return next; });
-              changeProfile(renameModel(profile, index, e.target.value)); }
-          }}>
-          {presets.map(preset => <option key={preset.id} value={preset.id}
-            disabled={profile.models.some((other, i) => i !== index && other.id === preset.id)}>{preset.label}</option>)}
-          <option value="custom">{t("自定义模型")}</option>
-        </select></label>
-        {(customModels.has(index) || !presets.some(preset => preset.id === model.id)) && <label className="block text-sm">{t("模型 ID")}<input className={input} value={model.id}
-          placeholder={mode === "api" ? t("例如 openai/gpt-4.1") : t("例如 chatgpt/gpt-5.6-sol，以账号实际可用模型为准")}
-          onChange={e => changeProfile(renameModel(profile, index, e.target.value))} /></label>}
-          </div>
-        </details>
-        <div className="ml-2 space-y-4 border-l-2 border-neon/25 pl-4">
-        {mode === "api" && <fieldset className="space-y-3">
-          <legend className="mb-2 text-sm font-medium">{t("此模型的 API 连接配置")}</legend>
-          <label className="block text-sm">{t("API 地址")}<input className={input} placeholder="https://api.openai.com/v1" value={model.base_url} onChange={e => updateModel(index, { base_url: e.target.value, credentials_from: undefined })} /></label>
-          <label className="block text-sm">API Key{model.api_key_configured ? t("（已保存，留空保留）") : ""}<input className={input} type="password" autoComplete="off" value={model.api_key ?? ""} onChange={e => updateModel(index, { api_key: e.target.value })} /></label>
-          <label className="block text-sm">{t("HTTP User-Agent（可选，留空使用默认值）")}<input className={input} value={model.user_agent} onChange={e => updateModel(index, { user_agent: e.target.value })} /></label>
-        </fieldset>}
-        <details open={expandedParameters[model.id] ?? false}
-          onToggle={e => { const open = e.currentTarget.open;
-            setExpandedParameters(previous => previous[model.id] === open ? previous : { ...previous, [model.id]: open }); }}>
-          <summary className="cursor-pointer text-sm font-medium">{t("此模型的思考与高级参数")}</summary>
-          <div className="mt-3 space-y-3 rounded bg-bg-2 p-4">
-          <p className="text-xs text-text-mute">{t("以下设置属于")}{modelName(model.id)}{t("，会应用到所有使用它的角色。")}</p>
-          <label className="block text-sm"><input type="checkbox" checked={model.reasoning_supported} onChange={e => updateModel(index, { reasoning_supported: e.target.checked })} /> {t("发送 reasoning 参数（模型需支持）")}</label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm">{t("推理强度")}<select disabled={!model.reasoning_supported} className={input} value={model.reasoning_effort} onChange={e => updateModel(index, { reasoning_effort: e.target.value })}>
-              {["", "minimal", "low", "medium", "high", "xhigh"].map(v => <option key={v} value={v}>{v || t("服务默认")}</option>)}</select></label>
-            <label className="text-sm">{t("推理摘要")}<select disabled={!model.reasoning_supported} className={input} value={model.reasoning_summary} onChange={e => updateModel(index, { reasoning_summary: e.target.value })}>
-              {["", "auto", "concise", "detailed"].map(v => <option key={v} value={v}>{v || t("服务默认")}</option>)}</select></label>
-          </div>
-          <label className="block text-sm"><input type="checkbox" checked={model.stream} onChange={e => updateModel(index, { stream: e.target.checked })} /> {t("流式响应")}</label>
-          <div className="grid gap-3 sm:grid-cols-2">{([
-            ["history_tokens", t("模型历史长度（tokens）")], ["max_input_tokens", t("最大输入长度（tokens）")],
-            ...(mode === "api" ? [["max_tokens", t("最大输出长度（tokens）")]] : []),
-          ] as Array<["history_tokens" | "max_input_tokens" | "max_tokens", string]>).map(([key, label]) => <label key={key} className="text-sm">{t(label)}<input className={input} type="number" min={1} max={1000000} placeholder={t("留空使用默认")} value={model[key] ?? ""} onChange={e => updateModel(index, { [key]: e.target.value === "" ? null : Number(e.target.value) })} /></label>)}</div>
-          <label className="block text-sm">{t("工具调用策略")}<select className={input} value={model.tool_choice} onChange={e => updateModel(index, { tool_choice: e.target.value as "required" | "auto" })}>
-            <option value="required">{t("required（推荐）")}</option><option value="auto">{t("auto（模型兼容选项）")}</option></select></label>
-          <label className="block text-sm">{t("显式声明支持的参数（可选，逗号分隔）")}<input className={input} value={model.allowed_openai_params.join(",")} onChange={e => updateModel(index, { allowed_openai_params: e.target.value.split(",").map(v => v.trim()).filter(Boolean) })} /></label>
-          {mode === "api" && <label className="block text-sm">{t("服务商 thinking 等额外请求参数（JSON 对象）")}<textarea className={input} rows={3} value={model.extra_body ?? ""} onChange={e => updateModel(index, { extra_body: e.target.value || null })} placeholder={model.extra_body_configured ? t("已保存，留空保留；输入 {} 清除。内容不回显。") : t("按服务商文档填写；留空不发送额外参数")} />
-            <span className="text-text-mute">{t("不同服务的 thinking 格式不同。请按实际服务文档配置，勿在此放任务指令。")}</span></label>}
-        </div></details>
-        </div>
-        {profile.models.length > 1 && <button className={button} type="button" disabled={(Object.keys(ROLE_LABELS) as Role[]).some(role => profile[role] === model.id)} onClick={() => changeProfile({ ...profile, models: profile.models.filter((_, i) => i !== index) })}>{t("移除模型（先解除角色选择）")}</button>}
-        </div>
-      </details>)}
-      <button className={button} type="button" onClick={() => {
-        setExpandedModels(previous => ({ ...previous, "": true }));
-        changeProfile({ ...profile, models: [...profile.models, emptyModel()] });
-      }}>{t("添加自定义模型")}</button>
       </div>
       <div hidden={section !== "execution"} className="space-y-5">
       {runtime && <details open className="rounded-xl border border-border p-5"><summary className="cursor-pointer text-sm font-semibold">{t("任务与 Skill 学习默认预算")}</summary>

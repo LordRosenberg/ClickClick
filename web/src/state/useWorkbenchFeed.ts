@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { openTaskStream } from "@/api/sse";
 import type { TraceEvent } from "@/api/types";
 import { mergeWorkbenchEvents, type FeedRow } from "@/lib/workbenchFeed";
 
 export function useWorkbenchFeed(taskId: string, streamEnabled: boolean, finished: boolean, savedEvents?: TraceEvent[]) {
+  const cache = useQueryClient();
   const [rows, setRows] = useState(() => new Map<string, FeedRow>());
   const [connection, setConnection] = useState<"connecting" | "open" | "retrying" | "closed">("connecting");
   useEffect(() => {
@@ -14,7 +16,12 @@ export function useWorkbenchFeed(taskId: string, streamEnabled: boolean, finishe
       cancelAnimationFrame(animation);
       animation = 0;
       const batch = pending.splice(0);
-      if (batch.length) setRows(previous => mergeWorkbenchEvents(previous, batch));
+      if (!batch.length) return;
+      setRows(previous => mergeWorkbenchEvents(previous, batch));
+      if (batch.some(event => event.kind === "agent_llm_round_finished" || event.kind === "agent_tool_finished" ||
+        event.kind === "agent_tool_failed" || event.kind === "executor_tick")) {
+        void cache.invalidateQueries({ queryKey: ["timeline", taskId] }, { cancelRefetch: false });
+      }
     };
     const stream = openTaskStream(taskId, {
       onEvent: event => {
@@ -30,7 +37,7 @@ export function useWorkbenchFeed(taskId: string, streamEnabled: boolean, finishe
       },
     }, "workbench");
     return () => { stream.close(); cancelAnimationFrame(animation); };
-  }, [taskId, streamEnabled, finished]);
+  }, [cache, taskId, streamEnabled, finished]);
   useEffect(() => {
     if (savedEvents?.length) setRows(previous => mergeWorkbenchEvents(previous, savedEvents));
   }, [savedEvents]);

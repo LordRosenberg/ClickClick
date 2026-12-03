@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import ValidationError
+from pydantic_core import from_json
 
 from agent.context_projection import estimate_context
 from agent.image_region_policy import (
@@ -201,6 +202,12 @@ def _is_evidence_message_name(name: str) -> bool:
     )
 
 DEFAULT_MAX_TOTAL_ROUNDS = 8
+_STREAM_TOOL_TEXT_FIELDS = {
+    "submit_executor_step": "summary",
+    "submit_planner_decision": "reason",
+    "submit_reviewer_decision": "reason",
+    "submit_steering_decision": "reason",
+}
 
 _TOOL_CALL_REQUIRED_NUDGE = {
     "planner": (
@@ -1762,6 +1769,17 @@ class AgentSession:
 
             progress_text = ""
 
+            def stream_tool_preview(name: str, arguments: str) -> str:
+                field = _STREAM_TOOL_TEXT_FIELDS.get(name)
+                if not field or not arguments or context.state.get("_ephemeral_sensitive_values"):
+                    return ""
+                try:
+                    partial = from_json(arguments[:16384], allow_partial="trailing-strings")
+                except ValueError:
+                    return ""
+                value = partial.get(field) if isinstance(partial, dict) else None
+                return value[:4000] if isinstance(value, str) else ""
+
             async def stream_update(update: dict[str, Any]) -> None:
                 nonlocal progress_text
                 text = _scrub_sensitive_values(
@@ -1777,7 +1795,11 @@ class AgentSession:
                     redact_value(update.get("public_summary", ""), max_string=4000),
                     context,
                 )
-                progress_text = (text or public_summary or "")[:4000]
+                tool_preview = _scrub_sensitive_values(
+                    redact_value(update.get("tool_preview", ""), max_string=4000),
+                    context,
+                )
+                progress_text = (text or tool_preview or public_summary or "")[:4000]
                 display_text = text or summary
                 if not display_text and tool_count:
                     display_text = (
@@ -1813,6 +1835,7 @@ class AgentSession:
                     settings=self.settings,
                     attempt_meter=provider_meter("primary"),
                     stream_sink=stream_update,
+                    stream_tool_preview=stream_tool_preview,
                 )
             except GatewayInputSafetyError as exc:
                 if content_safety_degraded:
@@ -1884,6 +1907,7 @@ class AgentSession:
                     settings=self.settings,
                     attempt_meter=provider_meter("input_safety_fallback"),
                     stream_sink=stream_update,
+                    stream_tool_preview=stream_tool_preview,
                 )
             if content_safety_degraded:
                 request_payload["content_safety"] = {

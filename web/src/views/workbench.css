@@ -185,9 +185,7 @@
 }
 .wb-question-body + .wb-question-body { margin-top: 0.7rem; }
 .wb-step-message-body > :is(.wb-question, .human-input) { margin-top: 0.4rem; }
-.wb-step-item > .wb-model-pending {
-  margin-block-start: 0.4rem; margin-inline-start: calc(var(--wb-role-avatar-size) + var(--wb-role-avatar-gap));
-}
+.wb-step-item > .wb-step-message { margin-block-start: 0.55rem; }
 .wb-question-prompt { font-weight: 550; }
 .wb-question-reason { color: var(--wb-muted); font-size: 0.83rem; margin-top: 0.25rem; }
 .wb-question ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.55rem; }
@@ -205,7 +203,9 @@
 }
 .wb-disclosure, .wb-model-pending, .wb-tool-text { color: var(--wb-muted); font-size: 0.82rem; }
 .wb-disclosure { margin-top: 0.35rem; }
-.wb-disclosure summary, .wb-model-pending { display: flex; align-items: center; gap: 0.42rem; }
+.wb-disclosure summary, .wb-model-output-status { display: flex; align-items: center; gap: 0.42rem; }
+.wb-model-output-text { margin-top: 0.35rem; max-width: 88ch; color: var(--wb-ink);
+  font-size: var(--wb-conversation-text-size); white-space: pre-wrap; }
 .wb-disclosure summary { cursor: pointer; list-style: none; width: fit-content; }
 .wb-disclosure summary::-webkit-details-marker { display: none; }
 .wb-disclosure summary > svg { transform: rotate(-90deg); }
@@ -277,6 +277,8 @@ dl.wb-popup dd { color: var(--wb-ink); text-align: end; overflow-wrap: anywhere;
 .wb-history-item { display: grid; gap: 0.25rem; padding: 0.62rem; border-radius: 0.45rem; border: 1px solid transparent; }
 .wb-history-item:hover, .wb-history-item[aria-current="page"] { background: var(--bg-3); border-color: var(--border-hi); }
 .wb-history-item[aria-current="page"] { border-left-color: var(--cyan); }
+.wb-history-pagination { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem;
+  flex: none; border-top: 1px solid var(--border); padding-top: 0.5rem; }
 .wb-workspace-tabs {
   display: flex; flex-wrap: wrap; gap: 0.2rem; height: auto; justify-content: flex-start; padding: 0.45rem 0.8rem;
   border-bottom: 1px solid var(--wb-line); border-radius: 0; background: var(--wb-canvas);

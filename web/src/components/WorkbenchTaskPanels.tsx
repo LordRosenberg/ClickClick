@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { Activity, History, ListOrdered, Plus } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
+import { Activity, ChevronLeft, ChevronRight, History, ListOrdered, Plus } from "lucide-react";
 import { getTaskPage } from "@/api/client";
 import type { RoleCall, TaskTimeline } from "@/api/types";
 import { toolTypeLabel, workbenchActionLabel, workbenchConversationSummary, workbenchToolHeadline } from "@/components/WorkbenchFeed";
@@ -17,26 +17,61 @@ import { formatMs } from "@/lib/utils";
 import { t } from "@/lib/locale";
 import { useTaskTimeline } from "@/state/useTaskTimeline";
 
+const historyPageSize = 20;
+
 export function WorkbenchHistory({ taskId }: { taskId?: string }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedPage = Number(searchParams.get("historyPage") ?? 1);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const history = useQuery({
-    queryKey: ["tasks", "workbench-history"],
-    queryFn: () => getTaskPage(1, 20),
+    queryKey: ["tasks", "page", "all", page, historyPageSize],
+    queryFn: () => getTaskPage(page, historyPageSize),
+    placeholderData: keepPreviousData,
     refetchInterval: query => query.state.data?.indexing ? 1500 : 5000,
   });
+  const data = history.isPlaceholderData ? undefined : history.data;
+  const currentPage = data?.page ?? page;
+  const totalPages = Math.max(1, Math.ceil((history.data?.total ?? 0) / historyPageSize));
+  const showPagination = totalPages > 1 || page > 1;
+  const taskSearch = currentPage > 1 ? `?historyPage=${currentPage}` : "";
+
+  function goToPage(nextPage: number) {
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextPage === 1) nextParams.delete("historyPage");
+    else nextParams.set("historyPage", String(nextPage));
+    setSearchParams(nextParams, { preventScrollReset: true });
+  }
+
   return <>
     <div className="flex items-center justify-between gap-1">
       <h2 className="text-sm font-semibold">{t("任务列表")}</h2>
       <Link to="/workbench" className="wb-button"><Plus size={14} />{t("新任务")}</Link>
     </div>
-    <nav className="wb-history-list" aria-label={t("任务历史")}>
-      {history.isPending && <p className="text-xs text-text-mute">{t("正在加载任务")}</p>}
+    <nav key={page} className="wb-history-list" aria-label={t("任务历史")}>
+      {(history.isPending || history.isPlaceholderData) && <p className="text-xs text-text-mute">{t("正在加载任务")}</p>}
       {history.isError && <p className="text-xs text-err" role="alert">{t("无法加载任务")}</p>}
-      {history.data?.items.map(task => <Link key={task.id} to={`/tasks/${encodeURIComponent(task.id)}`}
+      {data?.indexing && <p className="text-xs text-text-mute">{t("正在索引历史任务 · 已发现 {value0} 条", { value0: data.total })}</p>}
+      {data?.index_error && <p className="text-xs text-err" role="alert">{t("历史任务索引暂不可用，稍后重试。")}</p>}
+      {data?.total === 0 && !data.indexing && !data.index_error && <p className="text-xs text-text-mute">{t("暂无任务")}</p>}
+      {data?.items.map(task => <Link key={task.id} to={`/tasks/${encodeURIComponent(task.id)}${taskSearch}`}
         className="wb-history-item" aria-current={taskId === task.id ? "page" : undefined}>
         <span className="truncate text-sm" title={task.instruction}>{task.instruction.split("\n")[0]}</span>
         <span className="text-xs text-text-mute">{t(taskStatusLabel[task.status])}</span>
       </Link>)}
     </nav>
+    {showPagination && <nav className="wb-history-pagination" aria-label={t("任务列表分页")}>
+      <button type="button" className="wb-button wb-icon" aria-label={t("上一页")} title={t("上一页")}
+        disabled={currentPage <= 1 || history.isPlaceholderData} onClick={() => goToPage(currentPage - 1)}>
+        <ChevronLeft size={16} aria-hidden />
+      </button>
+      <span className="text-center text-xs tabular-nums text-text-mute" aria-live="polite">
+        {data ? t("第 {value0} / {value1} 页", { value0: currentPage, value1: totalPages }) : t("第 {value0} 页", { value0: page })}
+      </span>
+      <button type="button" className="wb-button wb-icon" aria-label={t("下一页")} title={t("下一页")}
+        disabled={!data || data.indexing || currentPage >= totalPages} onClick={() => goToPage(currentPage + 1)}>
+        <ChevronRight size={16} aria-hidden />
+      </button>
+    </nav>}
     <Link to="/" className="flex items-center gap-2 px-2 py-1 text-sm text-cyan"><History size={14} />{t("全部历史")}</Link>
   </>;
 }

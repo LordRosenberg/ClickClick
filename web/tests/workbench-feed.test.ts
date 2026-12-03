@@ -41,6 +41,24 @@ test("an action selects Executor evidence even when a later Planner decision sha
   assert.equal(workbenchActionCall([planner], 3), undefined);
 });
 
+test("live workbench output clears failed attempts and keeps the completed format after late chunks", () => {
+  const round = { round_id: "round", role: "executor" };
+  const first = event("agent_llm_stream", 1, { ...round, attempt: 1, sequence: 1, progress_text: "Partial" });
+  const failed = event("agent_llm_stream", 2, { ...round, attempt: 1, sequence: -1, status: "failed" });
+  let rows = mergeWorkbenchEvents(new Map(), [first, failed, first]);
+  assert.equal(rows.get("round:round")?.text, "");
+  const retry = event("agent_llm_stream", 3, { ...round, attempt: 2, sequence: 0, status: "started" });
+  const retryText = event("agent_llm_stream", 4, { ...round, attempt: 2, sequence: 1, progress_text: "New attempt" });
+  rows = mergeWorkbenchEvents(rows, [retry, retryText, failed]);
+  assert.equal(rows.get("round:round")?.text, "New attempt");
+  const done = event("agent_llm_round_finished", 5, { ...round, progress_text: "Final result" });
+  rows = mergeWorkbenchEvents(rows, [done, retryText]);
+  const completed = rows.get("round:round");
+  assert.equal(completed?.kind, "thinking");
+  assert.equal(completed.phase, "finished");
+  assert.equal(completed.text, "Final result");
+});
+
 test("the conversation counts role invocations in timeline order, including calls at the same runtime position", () => {
   const calls: RoleCall[] = [
     { call_key: "plan-1", role: "planner", step_seq: 0, wall_started_at: 10 },

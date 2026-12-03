@@ -916,7 +916,6 @@ class Orchestrator:
         if lock.locked():
             return {"ok": False, "reason": "device_busy"}
         self._learning_jobs.add(task_id)
-        backend = None
         try:
             async with lock:
                 busy = self.db.busy_serials()
@@ -930,24 +929,27 @@ class Orchestrator:
                 backend = ExplorationBackend(task, db=self.db, artifacts=self.artifacts,
                     driver=driver, settings=self.settings, library=SkillLibrary(default_skills_root()),
                     cancelled=cancelled)
-                budget = LearningBudget(cancelled=cancelled, max_calls=request.max_calls,
-                    max_actions=request.max_actions, max_seconds=request.max_seconds,
-                    max_job_seconds=request.max_seconds, reserve_calls=min(8, request.max_calls // 3))
-                backend.source_store.put("learning_request", "personal", {
-                    **request.model_dump(), "billing_scope": "personal", "publication_scope": "local_pending"})
-                result = await run_task_learning(task, settings=self.settings, library=backend.library,
-                    store=backend.source_store, backend=backend, manual=True, budget=budget)
-                return {**result, "billing_scope": "personal", "publication_scope": "local_pending"}
-        finally:
-            try:
-                if backend:
+                try:
+                    budget = LearningBudget(cancelled=cancelled, max_calls=request.max_calls,
+                        max_actions=request.max_actions, max_seconds=request.max_seconds,
+                        max_job_seconds=request.max_seconds, reserve_calls=min(8, request.max_calls // 3))
+                    backend.source_store.put("learning_request", "personal", {
+                        **request.model_dump(), "billing_scope": "personal", "publication_scope": "local_pending"})
+                    result = await run_task_learning(task, settings=self.settings, library=backend.library,
+                        store=backend.source_store, backend=backend, manual=True, budget=budget)
+                except asyncio.CancelledError:
+                    if not self.is_cancel_requested(task_id):
+                        raise
+                    result = {"ok": False, "reason": "learning_cancelled", "cost": budget.snapshot()}
+                finally:
                     try:
                         await backend.release_device()
                     finally:
                         backend.close()
-            finally:
-                self._learning_jobs.discard(task_id)
-                self.cancel_registry.clear(task_id)
+                return {**result, "billing_scope": "personal", "publication_scope": "local_pending"}
+        finally:
+            self._learning_jobs.discard(task_id)
+            self.cancel_registry.clear(task_id)
 
     def _soft_cancel_if_requested(
         self,

@@ -387,7 +387,7 @@ class HumanInputBroker:
                 return False
             now = time.time()
             deadline = item["deadline_at"] + max(0, now - item.pop("paused_at"))
-            if task.state is not None:
+            if task.state is not None and not self.is_script_confirmation(item):
                 task_deadline = task.state.revisable.limits.deadline_at
                 if task_deadline is not None:
                     deadline = min(deadline, task_deadline)

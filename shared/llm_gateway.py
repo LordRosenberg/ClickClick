@@ -184,6 +184,7 @@ class GatewayResponse:
 
 
 StreamSink = Callable[[dict[str, Any]], Any]
+StreamToolPreview = Callable[[str, str], str]
 
 
 def normalize_usage(raw: Any) -> dict[str, int | bool | None]:
@@ -641,6 +642,7 @@ async def complete(
     max_output_tokens: int | None = None,
     attempt_meter: Callable[[str, dict[str, Any]], Any] | None = None,
     stream_sink: StreamSink | None = None,
+    stream_tool_preview: StreamToolPreview | None = None,
 ) -> GatewayResponse:
     """One Chat Completions round-trip (LiteLLM ``acompletion``).
 
@@ -724,6 +726,7 @@ async def complete(
                 resp = await _aggregate_stream(
                     resp,
                     stream_sink=stream_sink,
+                    stream_tool_preview=stream_tool_preview,
                     attempt=attempt + 1,
                     allow_reasoning_content=bool(
                         effective_reasoning and effective_reasoning.summary
@@ -853,6 +856,7 @@ async def _aggregate_stream(
     attempt: int,
     allow_reasoning_content: bool,
     recover_responses_terminal: bool = False,
+    stream_tool_preview: StreamToolPreview | None = None,
 ) -> Any:
     """Consume LiteLLM chunks into a normal response without leaking tool args."""
     if not hasattr(response, "__aiter__"):
@@ -868,6 +872,14 @@ async def _aggregate_stream(
     usage: Any = None
     sequence = 0
     last_emit_at = 0.0
+
+    def preview() -> str:
+        if stream_tool_preview is not None:
+            for item in tools.values():
+                caption = stream_tool_preview(item["name"], item["arguments"])
+                if caption:
+                    return caption
+        return ""
 
     async for chunk in response:
         chunk_usage = _value(chunk, "usage")
@@ -919,6 +931,7 @@ async def _aggregate_stream(
                 "text": "".join(content_parts),
                 "summary": "".join(summary_parts),
                 "public_summary": "".join(public_summary_parts),
+                "tool_preview": preview(),
                 "tool_call_count": len(tools),
             })
 
@@ -963,6 +976,7 @@ async def _aggregate_stream(
         "text": message["content"],
         "summary": message.get("reasoning_summary", ""),
         "public_summary": "".join(public_summary_parts),
+        "tool_preview": preview(),
         "tool_call_count": len(message["tool_calls"]),
     })
     return aggregate

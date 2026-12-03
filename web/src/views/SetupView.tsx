@@ -112,23 +112,41 @@ export function SetupView() {
     <div hidden={section !== "models" && section !== "execution"}><CoreSettingsPanel request={request} section={section === "execution" ? "execution" : "models"} /></div>
     <section hidden={section !== "devices"} className={cardClass}>
       <div><h2 className="text-xl font-semibold">{t("连接 Android / iPhone")}</h2><p className="mt-2 text-sm text-text-mute">{t("选择适合你的连接方式，手机授权只需在设备上确认。")}</p></div>
-      <details><summary>{t("iPhone USB（Windows / macOS）")}</summary><p className="my-3 text-sm text-text-mute">{t(status?.guides.ios ?? "")}</p></details>
-      <details open><summary>{t("Wi-Fi（Android 11 及以上，不需要数据线）")}</summary>
+      <section className="space-y-4 rounded-xl border border-border bg-bg-base/30 p-4 sm:p-5">
+        <h3 className="text-base font-semibold">{t("Wi-Fi（Android 11 及以上，不需要数据线）")}</h3>
+        <p className="text-sm text-text-mute">{t("支持同时连接多台 Android 设备。每台分别配对，再使用各自的连接地址连接。")}</p>
         <p className="my-3 text-sm text-text-mute">{t(status?.guides.wifi ?? "")}</p>
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+        <fieldset className="min-w-0 space-y-3 rounded-lg border border-border p-4">
+        <legend className="px-2 text-sm font-medium">{t("配对手机")}</legend>
         <label className="block text-sm">{t("配对地址与端口")}<input className={inputClass} placeholder={t("手机配对码页面显示的 IP:端口")} value={pairAddress} onChange={e => setPairAddress(e.target.value)} /></label>
         <label className="my-2 block text-sm">{t("六位配对码")}<input className={inputClass} type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pairCode} onChange={e => setPairCode(e.target.value)} /></label>
         <button className={buttonClass} disabled={busy || pairCode.length !== 6} onClick={() => act(async () => {
           const code = pairCode; setPairCode(""); const data = await request<{ guidance: string }>("pair", { endpoint: pairAddress, code }); setNotice(data.guidance);
         })}>{t("配对电脑与手机")}</button>
+        </fieldset>
+        <fieldset className="min-w-0 space-y-3 rounded-lg border border-border p-4">
+        <legend className="px-2 text-sm font-medium">{t("连接手机")}</legend>
         <label className="my-3 block text-sm">{t("连接地址与端口")}<input className={inputClass} placeholder={t("无线调试主页面的 IP:端口，通常不同于配对端口")} value={connectAddress} onChange={e => setConnectAddress(e.target.value)} /></label>
         <button className={buttonClass} disabled={busy || !connectAddress} onClick={() => act(async () => {
           const data = await request<{ devices?: Array<{ serial: string; state: string }>; connected: boolean; guidance: string }>("connect", { endpoint: connectAddress }); setInventory(data.devices ?? []);
           setNotice(data.connected ? t("ADB 已连接。后台会初始化 Collector；让助手调用 get_status 检查环境步骤与待授权事项。") : data.guidance);
         })}>{t("连接设备")}</button>
-      </details>
-      <details><summary>{t("USB 数据线")}</summary><p className="my-3 text-sm text-text-mute">{t(status?.guides.usb ?? "")}</p></details>
-      <details><summary>{t("模拟器")}</summary><p className="my-3 text-sm text-text-mute">{t(status?.guides.emulator ?? "")}</p></details>
-      <details><summary>{t("Android 10 及以下使用 Wi-Fi")}</summary><p className="my-3 text-sm text-text-mute">{t(status?.guides.legacy_wifi ?? "")}</p></details>
+        </fieldset>
+        </div>
+      </section>
+      <section className="space-y-3 border-t border-border pt-5">
+        <h3 className="text-base font-semibold">{t("其他连接方式")}</h3>
+        <dl className="grid gap-4 lg:grid-cols-2">
+          {([
+            ["usb", "USB 数据线"], ["ios", "iPhone USB（Windows / macOS）"],
+            ["emulator", "模拟器"], ["legacy_wifi", "Android 10 及以下使用 Wi-Fi"],
+          ] as const).map(([guide, title]) => <div key={guide} className="rounded-lg border border-border bg-bg-base/30 p-4">
+            <dt className="text-sm font-medium">{t(title)}</dt>
+            <dd className="mt-1.5 max-w-prose text-sm leading-6 text-text-mute">{t(status?.guides[guide] || (guide === "ios" ? "使用 USB 连接并在 iPhone 上信任此电脑。完成 iOS 驱动准备后，再检查已连接设备。" : ""))}</dd>
+          </div>)}
+        </dl>
+      </section>
       <button className={buttonClass} disabled={busy} onClick={() => act(async () => {
         const data = await request<{ devices: Array<{ serial: string; state: string }>; guidance: string }>("devices"); setInventory(data.devices); setNotice(data.guidance);
       })}>{t("检查已连接设备")}</button>
