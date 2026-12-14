@@ -2,7 +2,7 @@
 
 [English](deployment.md) · [中文首页](../README.zh-CN.md) · [架构](architecture.zh-CN.md) · [评测环境](evaluation.zh-CN.md)
 
-**推荐使用安装器**，并让本机 AI 助手协助完成配置、手机连接和 MCP 注册。安装器已包含运行环境和设备工具，按[桌面安装指南](desktop-setup.zh-CN.md)操作即可。
+**推荐使用安装器**，并让本机 AI 助手协助完成配置、设备接入和 MCP 注册。安装器已包含运行环境和设备工具，按[桌面安装指南](desktop-setup.zh-CN.md)操作即可。
 
 以下是 **源码部署** 步骤，适合需要开发 ClickClick，或没有对应平台安装器的用户。
 

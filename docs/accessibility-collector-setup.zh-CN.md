@@ -2,7 +2,7 @@
 
 [English](accessibility-collector-setup.md) · [中文首页](../README.zh-CN.md) · [部署指南](deployment.zh-CN.md)
 
-ClickClick 使用轻量、只读的 Android AccessibilityService Collector 采集当前多窗口树。动作仍通过 ADB 执行，画面仍来自 scrcpy／ADB 截图；它不是通用设备 Portal。
+在 Android 上，ClickClick 使用轻量、只读的 AccessibilityService Collector 采集当前多窗口树。动作仍通过 ADB 执行，画面仍来自 scrcpy／ADB 截图；它不是通用设备 Portal。
 
 自 Collector 0.3.0 起，服务只在任务执行期间持有可续期亮屏租约。主机每 30 秒续期一次 90 秒 TTL，任务清理时释放。主机崩溃或 ADB 断开时，Collector 的 TTL 看门狗及 Android WakeLock 自身超时都会释放租约。ADB 连续连接数天本身不会让屏幕一直亮着。
 

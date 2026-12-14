@@ -36,7 +36,7 @@ A required record created with all specified fields correct, or a requested dele
 
 The following example supplies two fixed recipes so you can check each saved field and compare configurations. The field list is example input data, not a required ClickClick prompt format.
 
-1. Finish the [README device initialization](../README.md#deployment). Install Broccoli using a distribution linked by its [official project](https://github.com/flauschtrud/broccoli). Launch it manually and finish onboarding. For cross-app mode, also install [Markor](https://github.com/gsantner/markor), finish onboarding and grant its requested file access.
+1. Finish the [README device initialization](../README.en.md#deployment). Install Broccoli using a distribution linked by its [official project](https://github.com/flauschtrud/broccoli). Launch it manually and finish onboarding. For cross-app mode, also install [Markor](https://github.com/gsantner/markor), finish onboarding and grant its requested file access.
 2. Use a test collection. Confirm the two titles below do not already exist; for another run, give both titles a new common suffix and use it consistently. Record the original recipe count before submitting.
 3. For direct entry, paste the following instruction into Console, select one device and the two role models, then click **submit**.
 

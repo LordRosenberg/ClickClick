@@ -1,6 +1,6 @@
 # 用 PC 助手调用 ClickClick
 
-ClickClick 提供本地 stdio 和 Streamable HTTP MCP 服务，两种方式共用九个任务工具。助手提交完整手机任务，ClickClick 在独立的本地后台中使用自己配置的 API 或订阅模型、提示词、harness 和任务会话执行。助手的订阅、系统提示词和聊天上下文不参与 ClickClick 内部推理。
+ClickClick 提供本地 stdio 和 Streamable HTTP MCP 服务，两种方式共用九个任务工具。助手提交要在移动或桌面设备上执行的完整任务，ClickClick 在独立的本地后台中使用自己配置的 API 或订阅模型、提示词、harness 和任务会话执行。助手的订阅、系统提示词和聊天上下文不参与 ClickClick 内部推理。
 
 ## 运行中调整与预算续跑
 
@@ -14,11 +14,11 @@ ClickClick 提供本地 stdio 和 Streamable HTTP MCP 服务，两种方式共�
 
 客户端需支持 stdio 或 Streamable HTTP，并能访问本机服务。设置页提供“让助手添加”和“手动添加”两个入口，默认 stdio；页面生成带完整路径的接入文件和提示词，不修改助手配置。手动入口按客户端显示命令或配置合并步骤。
 
-普通用户优先使用[桌面安装与连接指南](desktop-setup.zh-CN.md)：安装器携带 Python、运行依赖及设备工具，打开设置页选择订阅登录或 API、连接手机，再让助手或用户注册 MCP。以下源码安装步骤用于已有开发环境；桌面安装用户不需要执行 pip 或自行下载 APK。
+普通用户优先使用[桌面安装与连接指南](desktop-setup.zh-CN.md)：安装器携带 Python、运行依赖及设备工具，打开设置页选择订阅登录或 API、接入目标设备，再让助手或用户注册 MCP。以下源码安装步骤用于已有开发环境；桌面安装用户不需要执行 pip 或自行下载 APK。
 
 ## 本地 HTTP MCP
 
-HTTP MCP 在独立进程和端口运行，桌面安装通常使用 `http://127.0.0.1:18081/mcp/`；首次安装时端口被占用会另选并保存。Console 仍使用 18080。通过 `export --client generic --transport http --output <完整本机文件路径>` 导出实际 URL 和本机 Bearer 凭据，由助手或用户注册。导出文件不要上传聊天或公开分享。桌面启动、托盘关闭和升级会统一管理两个服务；关闭助手连接不结束手机任务。
+HTTP MCP 在独立进程和端口运行，桌面安装通常使用 `http://127.0.0.1:18081/mcp/`；首次安装时端口被占用会另选并保存。Console 仍使用 18080。通过 `export --client generic --transport http --output <完整本机文件路径>` 导出实际 URL 和本机 Bearer 凭据，由助手或用户注册。导出文件不要上传聊天或公开分享。桌面启动、托盘关闭和升级会统一管理两个服务；关闭助手连接不结束后台任务。
 
 源码部署安装 `.[mcp]` 后，在自己的 `.env` 设置 `CLICKCLICK_MCP_HTTP_ENABLED=true`，保持 loopback API host。分别启动 `python -m control_api.main` 和 `python -m control_api.mcp_http`，使用同一工作目录、数据目录和配置。后台端口默认 8080，MCP 默认 8081，可用 `CLICKCLICK_MCP_HTTP_PORT` 修改，必须与后台端口不同。凭据自动保存在数据目录的 `mcp-token`。通过本机 Console 的设置页完成模型和设备配置，无需手动编辑文件。
 
@@ -110,7 +110,7 @@ CLICKCLICK_IME_APK_PATH=data/device-apks/ADBKeyboard.apk
 
 让助手调用 `get_status`，确认实际设备、忙碌任务、角色模型配置和所需的订阅登录，以及 `environment.steps` 中的设备初始化结果。无初始化结果或 `operator_action_required`/`failed` 时，根据返回的步骤和 guidance 排查，并用 `devices_url` 查看在线/忙碌状态；`degraded` 表示部分环境可用，不能冒称全部就绪。返回的模型配置状态不代表密钥已联网验证，也不验证视频通路与所有应用；此检查不会产生模型调用费用。
 
-Console 可查看设备、任务和模型目录；MCP 使用设置页选择的 API 或独立授权的订阅模型。配置完成后才提交用户明确要求的手机任务，首次任务仍会执行运行时通路检查。
+Console 可查看设备、任务和模型目录；MCP 使用设置页选择的 API 或独立授权的订阅模型。配置完成后才提交用户明确要求的设备任务，首次任务仍会执行运行时通路检查。
 
 上述源码入口复用已有 Python/ADB/Collector 安装；桌面安装器随包携带这些运行内容。任务执行和数据保存在本机，LLM API 仍按配置接收模型请求中的手机界面与任务内容。
 
@@ -156,7 +156,7 @@ Console 可查看设备、任务和模型目录；MCP 使用设置页选择的 A
 
 正常暂停后会保存任务进度，后台重启后可恢复同一个任务。运行中意外中断的任务不会自动重放操作；请在 Console 查看记录，再决定如何处理。
 
-助手关闭、查询等待超时或 MCP 断开，不会自动取消后台手机任务。重连后通过 `list_tasks` 找回，再继续查询或控制。定时任务由助手的定时功能安排，完成通知也取决于助手支持的能力。执行期间需要电脑和手机在线，且助手能够访问本机 MCP。
+助手关闭、查询等待超时或 MCP 断开，不会自动取消后台任务。重连后通过 `list_tasks` 找回，再继续查询或控制。定时任务由助手的定时功能安排，完成通知也取决于助手支持的能力。执行期间请保持 ClickClick 后台和所选目标可用，并确保助手能访问本机 MCP。
 
 ## 本机任务的只读预览
 

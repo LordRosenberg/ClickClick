@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clickclick"
 version = "0.4.3"
-description = "Local multi-process Computer Use Agent (Android-first MVP)"
+description = "Cross-platform Computer Use Agent for mobile and desktop apps"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

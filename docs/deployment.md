@@ -2,7 +2,7 @@
 
 [README](../README.md) · [中文](deployment.zh-CN.md) · [Architecture](architecture.md) · [Evaluation setup](evaluation.md)
 
-For the easiest setup, use the [desktop installer](local-mcp.md#desktop-setup) and let a local assistant help with model configuration, phone connection and MCP registration. The installer includes the runtime and device tools.
+For the easiest setup, use the [desktop installer](local-mcp.md#desktop-setup) and let a local assistant help with model configuration, target setup and MCP registration. The installer includes the runtime and device tools. Set up the target you plan to operate using the [Android](local-mcp.md#desktop-setup), [iOS](ios-setup.zh-CN.md), or [native desktop](native-desktop-setup.zh-CN.md) guide.
 
 The steps below are for **running from source**. Use them when developing ClickClick or when no installer is available for your platform.
 

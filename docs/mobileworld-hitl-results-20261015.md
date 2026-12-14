@@ -1,6 +1,6 @@
 # MobileWorld User-Int. / HITL — 2026-10-15
 
-[English README](../README.md) · [中文首页](../README.zh-CN.md) · [Interactive results / 交互成绩](https://lordrosenberg.github.io/ClickClick/mobileworld/?category=hitl#explore)
+[English README](../README.en.md) · [中文首页](../README.zh-CN.md) · [Interactive results / 交互成绩](https://lordrosenberg.github.io/ClickClick/mobileworld/?category=hitl#explore)
 
 **34/44 passed (77.27%); 10 failed; 0 unscored.** All 44 original non-MCP User-Int. tasks were evaluated with the official MobileWorld predicates, once per task, without clarified replacements or best-of selection. The fixed denominator is 44. GUI-only and MCP categories are separate.
 

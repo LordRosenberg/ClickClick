@@ -36,7 +36,7 @@ Agent 读取来源图片，将内容带入目标应用，再检查创建的记�
 
 以下示例提供两份固定食谱，方便运行后逐字段核对，也便于比较不同配置。字段列表只是本例的输入数据，不是 ClickClick 要求的提问格式。中英文指南使用相同英文数据。
 
-1. 完成 [README 设备初始化](../README.zh-CN.md#部署)。通过 Broccoli [官方项目](https://github.com/flauschtrud/broccoli)链接的分发渠道安装应用，手动打开并完成引导。跨应用模式还需安装 [Markor](https://github.com/gsantner/markor)、完成引导并授权所需文件访问。
+1. 完成 [README 设备初始化](../README.md#部署)。通过 Broccoli [官方项目](https://github.com/flauschtrud/broccoli)链接的分发渠道安装应用，手动打开并完成引导。跨应用模式还需安装 [Markor](https://github.com/gsantner/markor)、完成引导并授权所需文件访问。
 2. 使用测试集合，确认下方两个标题不存在；再次运行时为两者加上相同新后缀并始终保持一致。提交前记录原食谱数量。
 3. 直接录入时将以下指令粘贴到 Console，选择一个设备和两个角色模型，点击 **submit**。
 

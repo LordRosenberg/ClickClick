@@ -2,13 +2,13 @@
 
 # ClickClick
 
-**Delegate tasks from chat and let your AI assistant operate mobile and desktop apps.**
+**在对话中派发任务，让 AI 助手操作手机和桌面应用。**
 
-Open-source computer use agent · Live interaction and steering · Execution trace review · Script generation, replay and recovery · Skill self-learning
+开源 Computer Use Agent · 实时交互与调整 · 执行轨迹复盘 · 脚本生成、回放与自愈 · Skills 自学习
 
-**Supported targets** · Android · iOS · Windows · macOS · Linux
+**支持的执行平台** · Android · iOS · Windows · macOS · Linux
 
-[Download ClickClick](https://github.com/LordRosenberg/ClickClick/releases) · [Quick start](#quick-start) · [Demos](#see-it-in-action) · [Architecture](#architecture) · [中文](README.zh-CN.md)
+[下载安装](https://github.com/LordRosenberg/ClickClick/releases) · [快速开始](#快速开始) · [看看演示](#效果演示) · [基准评测](#基准评测) · [架构](#架构) · [English](README.en.md)
 
 [![MobileWorld GUI-only](https://img.shields.io/badge/MobileWorld%20GUI--only-95.73%25%20%28112%2F117%29-14866d)](https://lordrosenberg.github.io/ClickClick/mobileworld/)
 [![MobileWorld User-Int.](https://img.shields.io/badge/MobileWorld%20HITL-77.27%25%20%2834%2F44%29-14866d)](https://lordrosenberg.github.io/ClickClick/mobileworld/?category=hitl#explore)
@@ -19,61 +19,69 @@ Open-source computer use agent · Live interaction and steering · Execution tra
 
 </div>
 
-![ClickClick workbench showing the task conversation, execution trace and device screen](docs/assets/clickclick-workbench.png)
+![ClickClick 工作台中的任务对话、执行轨迹与设备画面](docs/assets/clickclick-workbench.png)
 
-## See it in action
+## 效果演示
 
-| Assess project risk | Resolve booking conflicts | Archive old files |
+| 核对团队进度<br>汇报项目风险 | 对照日历<br>处理预订冲突 | 归档旧文件<br>邮件发送清单 |
 | --- | --- | --- |
-| [![Reconcile team progress and report project risks](docs/assets/demos/mobileworld/project-risk-matrix.gif)](docs/assets/demos/mobileworld/project-risk-matrix.mp4) | [![Check resource requests for calendar conflicts](docs/assets/demos/mobileworld/resource-conflicts.gif)](docs/assets/demos/mobileworld/resource-conflicts.mp4) | [![Select and archive old files and email the list](docs/assets/demos/mobileworld/archive-old-files.gif)](docs/assets/demos/mobileworld/archive-old-files.mp4) |
-| Classify items as on track, at risk or blocked. | Book free slots, message requesters about conflicts and email a summary. | Select files older than a year, zip them, remove the originals and email the list. |
+| [![核对团队进度并汇报项目风险](docs/assets/demos/mobileworld/project-risk-matrix.gif)](docs/assets/demos/mobileworld/project-risk-matrix.mp4) | [![对照日历处理资源预订冲突](docs/assets/demos/mobileworld/resource-conflicts.gif)](docs/assets/demos/mobileworld/resource-conflicts.mp4) | [![筛选和归档旧文件并发送清单](docs/assets/demos/mobileworld/archive-old-files.gif)](docs/assets/demos/mobileworld/archive-old-files.mp4) |
+| 区分正常、有风险和已卡住的事项。 | 无冲突就创建预订，有冲突就私信申请人，再邮件汇总。 | 筛出一年以上的文件，压缩归档后删除原件。 |
 
-**Example instruction for the project risk demo**
+**项目风险演示的示例指令**
 
-> Check three teams' chat updates against the calendar milestones and email a risk report to the project manager. Schedule follow-ups for blocked items and post the status counts in the project channel.
+> 对照三个团队的群聊和日历里程碑，给项目经理发风险报告，为卡住的事项安排跟进，并在项目群汇总。
 
-Click a preview to watch the complete task. [More recordings and task instructions](docs/demos.md)
+点击动图观看完整任务。 [更多录屏和任务指令](docs/demos.md)
 
-## Desktop benchmark
+## 基准评测
 
-ClickClick scores **92.60%** across 360 OSWorld desktop tasks, including partial credit. [Browse task scores and sanitized trajectories](https://lordrosenberg.github.io/ClickClick/osworld/) · [Scoring notes](docs/osworld-results.md)
+| 基准 | 成绩 | 详情 |
+| --- | ---: | --- |
+| AndroidWorld | **99.14%**（115/116） | [逐题成绩](https://lordrosenberg.github.io/ClickClick/androidworld/) |
+| MobileWorld · 纯 GUI | **95.73%**（112/117） | [澄清版逐题成绩](https://lordrosenberg.github.io/ClickClick/mobileworld/) |
+| MobileWorld · 人机交互 | **77.27%**（34/44） | [交互任务成绩](https://lordrosenberg.github.io/ClickClick/mobileworld/?category=hitl#explore) |
+| OSWorld · 桌面 | **92.60%**（360 道题，含部分得分） | [逐题成绩和轨迹](https://lordrosenberg.github.io/ClickClick/osworld/) · [计分口径](docs/osworld-results.zh-CN.md) |
 
-## What you can do
 
-- **Delegate from your chat.** Send tasks to a connected phone or desktop from an MCP-compatible assistant, or start them directly in Console.
-- **See what is happening and steer the task.** Follow the screen and execution steps, answer questions, or change the instructions while a task runs. You can also pause, resume, and cancel. [Task controls](docs/hitl.md)
-- **Replay a workflow you already ran.** Turn on **Record script** before a single-app Android task. From a successful run, ClickClick can draft a script with UI-tree and screenshot steps. Replay checks what is on screen and can hand a supported interruption to the agent before continuing. [GUI script design](docs/gui-script-design.md)
-- **Keep what works for next time.** Run **Skills self-learning** from task details to test and save useful improvements for future tasks. [Skills self-learning](docs/skill-evolution.md)
+## 你可以用它做什么
 
-<a id="connect-your-pc-ai-assistant-with-mcp"></a>
+- **在对话里交办跨 App 任务。** 通过 MCP 接入电脑上的 AI 助手，也可以直接在 Console 发起任务。
+- **边看边调整。** 随时查看设备画面和执行步骤，回答 Agent 的问题，或在任务跑到一半时补充要求。也可以暂停、恢复或取消。 [任务控制](docs/hitl.zh-CN.md)
+- **把跑过的流程留作下次回放。** 发起单 Android App 任务前勾选「录制脚本」，可从成功轨迹生成控件树和截图混用的脚本。回放会检查目标和结果，遇到支持的异常可由 Agent 接管。 [GUI 脚本详设](docs/gui-script-design.zh-CN.md)
+- **把有效经验留给下次。** 在任务详情发起「Skills 自学习」，让 ClickClick 验证并保留可复用的改进。 [Skills 自学习详设](docs/skill-evolution.zh-CN.md)
+
+<a id="通过-mcp-接入-pc-端-ai-助手"></a>
+<a id="部署"></a>
 <a id="deployment"></a>
+<a id="quick-start"></a>
 
-## Quick start
+## 快速开始
 
-1. [Download the Windows or macOS installer](https://github.com/LordRosenberg/ClickClick/releases), or follow the [source setup](docs/deployment.md). You can also [ask a local assistant to install it](docs/local-mcp.md#let-a-local-assistant-install-it).
-2. Configure a model in Console, then connect and select a task target. [Android setup](docs/local-mcp.md#desktop-setup) · [iOS setup (Chinese)](docs/ios-setup.zh-CN.md) · [Desktop setup (Chinese)](docs/native-desktop-setup.zh-CN.md)
-3. Start a task in Console or [connect your PC assistant through MCP](docs/local-mcp.md#register-mcp). [Example tasks](docs/task-examples.md)
+1. [下载 Windows 或 macOS 安装器](https://github.com/LordRosenberg/ClickClick/releases)，也可以[让本地助手安装](docs/desktop-setup.zh-CN.md#两种首次安装入口)或[从源码启动](docs/deployment.zh-CN.md)。
+2. 在 Console 配置模型，接入并选择任务的执行目标。 [Android 接入](docs/desktop-setup.zh-CN.md) · [iOS 接入](docs/ios-setup.zh-CN.md) · [桌面接入](docs/native-desktop-setup.zh-CN.md)
+3. 在 Console 发起任务，或[通过 MCP 接入电脑上的助手](docs/local-mcp.zh-CN.md)。 [任务示例](docs/task-examples.zh-CN.md)
 
-## Architecture
+## 架构
 
-Android, iOS, and desktop tasks share one Agent Harness. Its Computer Use Runtime uses the `DeviceDriver` interface to observe a bound device, dispatch actions, and check the results. Benchmark runners use the same harness and handle environment setup and scoring. [Architecture and design index](docs/architecture.md) · [Runtime and platform support](docs/computer-use-runtime.md)
+Android、iOS 和桌面任务共用一套 Agent Harness。Harness 内的 Computer Use Runtime 通过 `DeviceDriver` 接口观测已绑定的设备、派发动作并复核结果。各基准评测复用同一套 Harness，并负责环境准备与独立评分。 [架构与详设索引](docs/architecture.zh-CN.md) · [Runtime 与平台支持](docs/computer-use-runtime.zh-CN.md)
 
-![ClickClick architecture showing the shared Harness, its Computer Use Runtime, and the device routing boundary](docs/assets/clickclick-architecture.svg)
+![ClickClick 系统架构，展示共享 Harness、内部的 Computer Use Runtime 和设备路由边界](docs/assets/clickclick-architecture.zh-CN.svg)
 
-## Documentation
+## 文档导航
 
-| Topic | Guides |
+| 主题 | 文档 |
 | --- | --- |
-| System design | [Architecture and design index](docs/architecture.md) · [Technical overview](docs/reliability-design.md) · [Design decisions](docs/design-decisions.md) |
-| Skills self-learning | [Learning, regression and publication](docs/skill-evolution.md) |
-| GUI script replay | [Recording, replay and recovery](docs/gui-script-design.md) |
-| Setup and troubleshooting | [Setup and MCP](docs/local-mcp.md) · [Observability](docs/observability.md) |
-| Evaluation | [Evaluation design](docs/evaluation-design.md) · [Benchmark reproduction](docs/evaluation.md) |
-| Skill authoring | [Skill authoring guide](skills/README.md) |
+| 系统设计 | [架构与详设索引](docs/architecture.zh-CN.md) · [技术概览](docs/reliability-design.zh-CN.md) · [设计取舍](docs/design-decisions.zh-CN.md) |
+| Skills 自学习 | [学习、回归与发布](docs/skill-evolution.zh-CN.md) |
+| GUI 脚本 | [录制、回放与接管](docs/gui-script-design.zh-CN.md) |
+| 接入与排查 | [MCP 接入](docs/local-mcp.zh-CN.md) · [可观测性](docs/observability.zh-CN.md) |
+| 评测与复现 | [评价体系](docs/evaluation-design.zh-CN.md) · [评测复现](docs/evaluation.zh-CN.md) |
+| 编写 Skill | [Skill 编写指南](skills/README.zh-CN.md) |
 
-[Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Apache 2.0](LICENSE) · [第三方许可证](THIRD_PARTY_NOTICES.md)
 
-## Project trends
+## 项目趋势
 
 <a href="https://www.star-history.com/?repos=LordRosenberg%2FClickClick&amp;type=date&amp;legend=top-left">
   <picture>

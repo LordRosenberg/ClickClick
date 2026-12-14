@@ -2,7 +2,7 @@
 
 [中文](accessibility-collector-setup.zh-CN.md) · [README](../README.md) · [Deployment](deployment.md)
 
-ClickClick uses a thin, read-only Android AccessibilityService collector for
+On Android, ClickClick uses a thin, read-only AccessibilityService collector for
 current multi-window trees. Actions remain ADB commands and pixels remain
 scrcpy/ADB screenshots; this is not a general device Portal.
 
