@@ -13,6 +13,7 @@
 [![MobileWorld GUI-only](https://img.shields.io/badge/MobileWorld%20GUI--only-95.73%25%20%28112%2F117%29-14866d)](https://lordrosenberg.github.io/ClickClick/mobileworld/)
 [![MobileWorld User-Int.](https://img.shields.io/badge/MobileWorld%20HITL-77.27%25%20%2834%2F44%29-14866d)](https://lordrosenberg.github.io/ClickClick/mobileworld/?category=hitl#explore)
 [![AndroidWorld](https://img.shields.io/badge/AndroidWorld-99.14%25%20%28115%2F116%29-14866d)](https://lordrosenberg.github.io/ClickClick/androidworld/)
+[![OSWorld](https://img.shields.io/badge/OSWorld-92.60%25%20%28360%20tasks%29-14866d)](https://lordrosenberg.github.io/ClickClick/osworld/)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.11-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green)](LICENSE)
 
@@ -32,6 +33,10 @@
 > 对照三个团队的群聊和日历里程碑，给项目经理发风险报告，为卡住的事项安排跟进，并在项目群汇总。
 
 点击动图观看完整任务。 [更多录屏和任务指令](docs/demos.md)
+
+## 桌面评测
+
+ClickClick 在 OSWorld 的 360 道桌面任务上得分 **92.60%**，包含部分得分。[浏览逐题成绩与脱敏轨迹](https://lordrosenberg.github.io/ClickClick/osworld/) · [计分口径](docs/osworld-results.zh-CN.md)
 
 ## 你可以用它做什么
 

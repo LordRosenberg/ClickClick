@@ -13,6 +13,7 @@ Open-source computer use agent · Live interaction and steering · Execution tra
 [![MobileWorld GUI-only](https://img.shields.io/badge/MobileWorld%20GUI--only-95.73%25%20%28112%2F117%29-14866d)](https://lordrosenberg.github.io/ClickClick/mobileworld/)
 [![MobileWorld User-Int.](https://img.shields.io/badge/MobileWorld%20HITL-77.27%25%20%2834%2F44%29-14866d)](https://lordrosenberg.github.io/ClickClick/mobileworld/?category=hitl#explore)
 [![AndroidWorld](https://img.shields.io/badge/AndroidWorld-99.14%25%20%28115%2F116%29-14866d)](https://lordrosenberg.github.io/ClickClick/androidworld/)
+[![OSWorld](https://img.shields.io/badge/OSWorld-92.60%25%20%28360%20tasks%29-14866d)](https://lordrosenberg.github.io/ClickClick/osworld/)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.11-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green)](LICENSE)
 
@@ -32,6 +33,10 @@ Open-source computer use agent · Live interaction and steering · Execution tra
 > Check three teams' chat updates against the calendar milestones and email a risk report to the project manager. Schedule follow-ups for blocked items and post the status counts in the project channel.
 
 Click a preview to watch the complete task. [More recordings and task instructions](docs/demos.md)
+
+## Desktop benchmark
+
+ClickClick scores **92.60%** across 360 OSWorld desktop tasks, including partial credit. [Browse task scores and sanitized trajectories](https://lordrosenberg.github.io/ClickClick/osworld/) · [Scoring notes](docs/osworld-results.md)
 
 ## What you can do
 
