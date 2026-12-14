@@ -56,14 +56,15 @@ function renderList() {
   page = Math.min(page, pages - 1);
   byId('caseCount').textContent = t(found.length + ' of ' + data.taskCount + ' tasks', found.length + ' / ' + data.taskCount + ' 道');
   const elements = found.slice(page * pageSize, (page + 1) * pageSize).map((item) => {
-    const button = make('button', null, 'case-button');
+    const isSelected = item.id === selected?.id;
+    const button = make('button', null, isSelected ? 'task-item case-button selected' : 'task-item case-button');
     button.type = 'button';
     button.dataset.id = item.id;
-    button.setAttribute('aria-current', String(item.id === selected?.id));
+    button.setAttribute('aria-current', String(isSelected));
     button.title = item.goal;
-    const label = make('span');
-    label.append(make('span', preview(item.goal), 'case-name'), make('small', groupName(item.group) + ' · ' + item.id.slice(0, 8), 'case-code'));
-    button.append(label, make('span', formatScore(item.score), 'case-score ' + status(item.score)));
+    const label = make('span', null, 'case-copy');
+    label.append(make('strong', preview(item.goal), 'case-name'), make('small', groupName(item.group) + ' · ' + item.id.slice(0, 8)));
+    button.append(label, make('b', formatScore(item.score), 'case-score ' + status(item.score)));
     return button;
   });
   if (!found.length) elements.push(make('p', t('No matching tasks.', '没有匹配的用例。'), 'muted'));

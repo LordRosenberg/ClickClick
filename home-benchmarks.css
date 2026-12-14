@@ -16,3 +16,12 @@
 
 .cap-card{display:flex;flex-direction:column}.cap-icon{flex-shrink:0}.cap-card>a{display:inline-block;align-self:flex-start;margin-top:auto;padding-top:18px;font-size:12px;font-weight:700;color:#397849}.cap-card>a:hover{text-decoration:underline}.console-highlights{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}.console-highlights span{padding:7px 10px;border:1px solid #405966;border-radius:5px;font-size:12px;color:#d5e5e8}
 @media(max-width:600px){.benchmark-copy{min-width:0}.benchmark-copy .button-dark{max-width:100%;white-space:normal}}
+
+.console-shot img { height: auto; max-height: none; }
+.benchmark-score--scopes > strong { font-size: clamp(46px, 6vw, 90px); letter-spacing: -.065em; white-space: nowrap; }
+.benchmark-score--scopes > strong small { font-size: .43em; }
+.benchmark-score--scopes dl { border-top: 1px solid #d2e2d0; margin: 0; padding-top: 10px; }
+.benchmark-score--scopes dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 5px 0; font-size: 13px; }
+.benchmark-score--scopes dd { margin: 0; font-weight: 700; }
+.benchmark-score--scopes > a { display: inline-block; margin-top: 14px; color: #286b42; font-size: 12px; font-weight: 700; }
+.benchmark-score--scopes > a:hover { text-decoration: underline; }
