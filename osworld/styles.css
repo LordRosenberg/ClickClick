@@ -1,0 +1,130 @@
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#explore { max-width: 1600px; }
+
+.group-filter { display: block; margin: 8px 0; }
+.group-filter select {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid #344858;
+  border-radius: 6px;
+  background: #142134;
+  color: #ecf2f8;
+  font: inherit;
+}
+
+.filters button[aria-pressed=true] { background: #c7fb5f; color: #101b29; }
+
+#taskList .case-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid #344858;
+  background: transparent;
+  color: #ecf2f8;
+  text-align: left;
+  cursor: pointer;
+}
+
+#taskList .case-button:hover, #taskList .case-button[aria-current=true] { background: #294438; }
+.case-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.case-code { display: block; font-family: 'DM Mono', monospace; margin-top: 3px; color: #a2b9bc; font-size: .78em; }
+.case-score { display: inline-block; white-space: nowrap; border-radius: 6px; padding: 3px 8px; background: #304154; color: #e0eaf4; font-variant-numeric: tabular-nums; font-weight: 650; }
+.case-score.full { background: #2c5a44; color: #b8f4d5; }
+.case-score.partial { background: #493a26; color: #ffe0a1; }
+
+#explore .detail { container: desktop-detail / inline-size; }
+.case-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.case-heading h3 { margin-top: 0; }
+.task-goal { color: #c6d2df; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.timeline-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+@container desktop-detail (min-width: 1040px) {
+  .timeline-shell:has(.frame-view:not([hidden])) { grid-template-columns: minmax(0, 1fr) 280px; }
+}
+
+.frame-view { margin: 0; }
+.frame-view[hidden] { display: none; }
+.frame-view a { display: block; cursor: zoom-in; }
+.frame-view img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #101b29;
+  border: 1px solid #344858;
+  border-radius: 8px;
+}
+
+.step-inspector {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #344858;
+  border-radius: 8px;
+  background: #192737;
+  color: #e4edf5;
+}
+.step-position { margin-bottom: 8px; color: #c7fb5f; font: .78rem/1.5 'DM Mono', monospace; }
+.step-note { margin: 8px 0; max-height: 8.6em; overflow: auto; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.step-action { display: block; font-family: 'DM Mono', monospace; color: #b8e7d6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.current-step { margin-bottom: 15px; }
+.step-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.events {
+  margin: 0;
+  padding: 0;
+  max-height: 440px;
+  overflow: auto;
+  list-style: none;
+  border-top: 1px solid #344858;
+}
+.event { border-bottom: 1px solid #344858; }
+.step-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(1.8em, auto) auto minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: start;
+  padding: 9px 6px;
+  border: 0;
+  background: transparent;
+  color: #ecf2f8;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.step-row:hover, .step-row[aria-pressed=true] { background: #294438; }
+.step-row[aria-pressed=true] { box-shadow: inset 3px 0 #c7fb5f; }
+.step-number, .step-has-frame { color: #a8c6ce; font: .71rem/1.5 'DM Mono', monospace; }
+.step-row-note { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; font-size: .82rem; line-height: 1.4; }
+.step-row .role-badge, .current-step .role-badge { margin: 0; }
+#clarifications { margin: 16px 0; }
+#clarifications summary { cursor: pointer; font-weight: 650; }
+.current-pages { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 10px; }
+.current-pages button { padding: 5px 8px; cursor: pointer; }
+
+@media(max-width: 570px) {
+  #leaderboard .section-title { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .case-heading { gap: 8px; }
+  .case-heading h3 { font-size: 1.15rem; }
+  .events { max-height: 350px; }
+  .step-row { grid-template-columns: minmax(1.8em, auto) auto minmax(0, 1fr); }
+  .step-has-frame { display: none; }
+}
